@@ -1,0 +1,54 @@
+/// <reference types="vite/client" />
+
+import type { DashboardState, ChartPayload, AppInfo, UpdateInfo } from '../../shared/types'
+import type {
+  CompanionPairing,
+  CompanionPushTestResult,
+  CompanionStatus
+} from '../../shared/companion'
+
+export interface AppApi {
+  getState(): Promise<DashboardState>
+  app: {
+    info(): Promise<AppInfo>
+    checkUpdate(): Promise<AppInfo>
+    relaunch(): Promise<{ ok?: boolean; error?: string }>
+    onUpdateAvailable(cb: (info: UpdateInfo) => void): () => void
+  }
+  auth: {
+    status(): Promise<any>
+    openLogin(): Promise<{ ok?: boolean; message?: string }>
+    importKey(): Promise<{ ok?: boolean; message?: string }>
+  }
+  bot: {
+    runCycle(): Promise<DashboardState>
+    refreshCandidates(): Promise<DashboardState>
+    resetPaper(cash: number): Promise<DashboardState>
+    syncPaper(): Promise<{ ok: boolean; message: string; state?: DashboardState }>
+    backfillHistory(days: number): Promise<{ ok: boolean; message: string; state?: DashboardState }>
+  }
+  settings: { update(patch: any): Promise<DashboardState> }
+  approvals: { decide(id: string, decision: 'approve' | 'deny', note?: string): Promise<{ result: { ok: boolean; message: string }; state: DashboardState }> }
+  chat: {
+    send(text: string): Promise<{ message: any; state: DashboardState }>
+    apply(messageId: number): Promise<{ ok: boolean; state: DashboardState }>
+  }
+  positions: { close(product: string): Promise<{ result: { ok: boolean; message: string }; state: DashboardState }> }
+  chart: { get(product: string, granularity: string): Promise<ChartPayload> }
+  companion: {
+    status(): Promise<CompanionStatus>
+    setEnabled(enabled: boolean): Promise<CompanionStatus>
+    refreshTailscale(): Promise<CompanionStatus>
+    setPublicUrl(url: string | null): Promise<CompanionStatus & { error?: string }>
+    createPairing(): Promise<CompanionPairing & { error?: string }>
+    revokeDevice(id: string): Promise<CompanionStatus>
+    testPush(): Promise<CompanionPushTestResult>
+  }
+  onUpdate(cb: () => void): () => void
+}
+
+declare global {
+  interface Window {
+    api: AppApi
+  }
+}

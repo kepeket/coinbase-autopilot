@@ -1,0 +1,382 @@
+import React, { useEffect, useState } from 'react'
+import { Save, RotateCcw, BrainCircuit, Shield, SlidersHorizontal, Globe, Gauge, Rocket, RefreshCw } from 'lucide-react'
+import type { DashboardState, PolicyMode, Settings as SettingsT, ActionKind } from '../../../shared/types'
+import { ACTION_KINDS, ACTION_LABELS } from '../../../shared/types'
+import { Badge, Button, Card, Field, Toggle, fmtUsd, inputCls, tsShort } from '../ui'
+
+type Draft = SettingsT
+
+function NumField({
+  label,
+  hint,
+  value,
+  onChange,
+  step = 1,
+  min,
+  max
+}: {
+  label: string
+  hint?: string
+  value: number
+  onChange: (v: number) => void
+  step?: number
+  min?: number
+  max?: number
+}) {
+  return (
+    <Field label={label} hint={hint}>
+      <input
+        className={inputCls}
+        type="number"
+        value={Number.isFinite(value) ? value : 0}
+        step={step}
+        min={min}
+        max={max}
+        onChange={(e) => onChange(Number(e.target.value))}
+      />
+    </Field>
+  )
+}
+
+export default function SettingsPage({ state, refresh }: { state: DashboardState; refresh: () => Promise<void> }) {
+  const [draft, setDraft] = useState<Draft>(() => structuredClone(state.settings))
+  const [saving, setSaving] = useState(false)
+  const [syncing, setSyncing] = useState(false)
+  const [message, setMessage] = useState<string | null>(null)
+
+  // Keep the draft in sync when the saved settings change externally (e.g. chat patch applied)
+  const savedJson = JSON.stringify(state.settings)
+  useEffect(() => {
+    setDraft(structuredClone(state.settings))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [savedJson])
+
+  const mut = (fn: (d: Draft) => void) => setDraft((prev) => {
+    const next = structuredClone(prev)
+    fn(next)
+    return next
+  })
+
+  async function save() {
+    setSaving(true)
+    setMessage(null)
+    try {
+      const newState = await window.api.settings.update(draft)
+      if (newState?.settings) setDraft(structuredClone(newState.settings))
+      await refresh()
+      setMessage('Settings saved')
+    } catch (e: any) {
+      setMessage(e?.message || String(e))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function syncPaper() {
+    if (state.settings.mode !== 'paper') {
+      setMessage('Switch to Paper mode and save first, then resync.')
+      return
+    }
+    const ok = window.confirm(
+      'Resync paper account with production portfolio?\n\nThis replaces the paper cash and positions with your real USDC + crypto holdings (adopting live stop/TP levels) and resets today’s paper baseline. No real orders are placed.'
+    )
+    if (!ok) return
+    setSyncing(true)
+    setMessage(null)
+    try {
+      const res = await window.api.bot.syncPaper()
+      if (res?.state?.settings) setDraft(structuredClone(res.state.settings))
+      setMessage(res?.message || 'Paper account resynced')
+      await refresh()
+    } catch (e: any) {
+      setMessage(e?.message || String(e))
+    } finally {
+      setSyncing(false)
+    }
+  }
+
+  function setMode(mode: Draft['mode']) {
+    if (mode === state.settings.mode) return
+    if (mode === 'live' && !state.bot.liveAllowed) {
+      setMessage('Live mode is disabled in dev builds so it can never trade alongside production.')
+      return
+    }
+    if (mode === 'live') {
+      const ok = window.confirm(
+        'Switch to LIVE trading?\n\nOrders will be placed on your real Coinbase account when policy allows (auto) or after you approve. Protective stops still rest on Coinbase. Start small.'
+      )
+      if (!ok) return
+    }
+    mut((d) => {
+      d.mode = mode
+    })
+  }
+
+  const caps = draft.policy.caps
+  const matrix = draft.policy.matrix
+
+  const modeTone = (m: PolicyMode) => (m === 'auto' ? 'text-emerald-300' : m === 'approval' ? 'text-amber-300' : 'text-rose-300')
+
+  return (
+    <div className="space-y-4 pb-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="text-xs text-slate-400">Changes apply on save. Risk limits, the policy matrix and mode are yours to decide — the bot never bypasses them.</div>
+        <div className="flex items-center gap-2">
+          {message ? <span className="text-xs text-emerald-300">{message}</span> : null}
+          <Button variant="ghost" size="sm" onClick={() => { setDraft(structuredClone(state.settings)); setMessage(null) }}>
+            <RotateCcw size={13} /> Reload
+          </Button>
+          <Button variant="success" size="sm" disabled={saving} onClick={save}>
+            <Save size={14} /> {saving ? 'Saving…' : 'Save settings'}
+          </Button>
+        </div>
+      </div>
+
+      <div className="grid gap-4 xl:grid-cols-2">
+        {/* Goal & cadence */}
+        <Card className="p-4">
+          <div className="mb-3 flex items-center gap-2 text-sm font-medium text-slate-200">
+            <Gauge size={15} className="text-emerald-400" /> Goal & cadence
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Daily goal type">
+              <div className="flex rounded-lg border border-white/10 bg-black/20 p-0.5">
+                {(['pct', 'amount'] as const).map((t) => (
+                  <button
+                    key={t}
+                    type="button"
+                    onClick={() => mut((d) => { d.goalType = t })}
+                    className={'flex-1 rounded-md px-2 py-1.5 text-xs font-medium transition ' + (draft.goalType === t ? 'bg-white/10 text-white' : 'text-slate-400 hover:text-slate-200')}
+                  >
+                    {t === 'pct' ? '% of equity' : 'USDC amount'}
+                  </button>
+                ))}
+              </div>
+            </Field>
+            <NumField
+              label={draft.goalType === 'pct' ? 'Daily goal (%)' : 'Daily goal (USDC)'}
+              hint="net of fees"
+              value={draft.goalValue}
+              step={draft.goalType === 'pct' ? 0.5 : 1}
+              min={0}
+              onChange={(v) => mut((d) => { d.goalValue = v })}
+            />
+            <NumField label="Control cycle (minutes)" hint="5 by default" value={draft.cycleMinutes} step={1} min={1} max={120} onChange={(v) => mut((d) => { d.cycleMinutes = v })} />
+            <NumField label="Monitor interval (seconds)" hint="marks, fills, paper TP/SL" value={draft.monitorSeconds} step={5} min={10} max={600} onChange={(v) => mut((d) => { d.monitorSeconds = v })} />
+          </div>
+          <div className="mt-3 rounded-lg border border-white/[0.06] bg-black/20 p-3 text-[11px] leading-relaxed text-slate-500">
+            Day rolls over at <strong className="text-slate-300">00:00 UTC</strong>. P&L is mark-to-market: <strong className="text-slate-300">realized + unrealized − fees</strong>. When the goal is hit, overdrive tightens the trail and halves new-entry size while protecting an equity floor.
+          </div>
+        </Card>
+
+        {/* Mode */}
+        <Card className="p-4">
+          <div className="mb-3 flex items-center gap-2 text-sm font-medium text-slate-200">
+            <Rocket size={15} className="text-sky-400" /> Trading mode
+          </div>
+          <div className="flex rounded-lg border border-white/10 bg-black/20 p-0.75">
+            {(['paper', 'dryrun', 'live'] as const).map((m) => (
+              <button
+                key={m}
+                type="button"
+                onClick={() => setMode(m)}
+                disabled={m === 'live' && !state.bot.liveAllowed}
+                title={m === 'live' && !state.bot.liveAllowed ? 'Live trading is disabled in dev builds' : undefined}
+                className={
+                  'flex-1 rounded-md px-2 py-2 text-[11px] font-semibold uppercase tracking-wide transition ' +
+                  (draft.mode === m
+                    ? m === 'live'
+                      ? 'bg-emerald-500/20 text-emerald-300'
+                      : m === 'dryrun'
+                        ? 'bg-sky-500/20 text-sky-300'
+                        : 'bg-amber-500/15 text-amber-300'
+                    : 'text-slate-500 hover:text-slate-300') +
+                  (m === 'live' && !state.bot.liveAllowed ? ' cursor-not-allowed opacity-30' : '')
+                }
+              >
+                {m === 'paper' ? 'Paper' : m === 'dryrun' ? 'Dry-run' : 'Live'}
+              </button>
+            ))}
+          </div>
+          {!state.bot.liveAllowed ? (
+            <div className="mt-2 rounded-lg border border-amber-300/20 bg-amber-400/[0.06] px-2.5 py-1.5 text-[10px] leading-relaxed text-amber-200/80">
+              DEV build · live trading is blocked and this instance uses its own database, so it cannot conflict with the installed production app.
+            </div>
+          ) : null}
+          <div className="mt-3 text-[11px] leading-relaxed text-slate-500">
+            {draft.mode === 'paper'
+              ? 'Paper mode uses live market data and simulated fills on a simulated account (buy at limit, sell at bid/TP/SL with fee modelling). No real orders are sent. Resync it from your production portfolio below.'
+              : draft.mode === 'dryrun'
+                ? 'Dry-run (production): reads your real Coinbase portfolio, balances, orders and live market data, runs the full scan/strategy/risk pipeline and shows approvals — but executes no action (no orders, no cancels).'
+                : 'Live mode sends real orders through the Coinbase CLI when the policy allows, and queues the rest for your approval. Resting stop orders remain on Coinbase even if the app closes.'}
+          </div>
+          <div className="mt-3 flex items-center justify-between gap-2 rounded-lg border border-white/[0.06] bg-black/20 px-3 py-2">
+            <div className="text-[11px] leading-snug text-slate-400">
+              Paper account → mirror your real portfolio (USDC + positions, live stops/TPs, today’s baseline reset)
+            </div>
+            <Button variant="outline" size="sm" onClick={syncPaper} disabled={syncing || state.settings.mode !== 'paper'}>
+              <RefreshCw size={13} className={syncing ? 'animate-spin' : ''} /> {syncing ? 'Syncing…' : 'Resync with production'}
+            </Button>
+          </div>
+          <div className="mt-3 flex items-center justify-between rounded-lg border border-white/[0.06] bg-black/20 px-3 py-2 text-xs">
+            <span className="text-slate-400">Kill switch (blocks all new bot actions)</span>
+            <Toggle checked={draft.killSwitch} onChange={(v) => mut((d) => { d.killSwitch = v })} />
+          </div>
+          <div className="mt-3 flex items-center gap-2 text-[11px] text-slate-500">
+            <Shield size={13} className="text-amber-400/80" /> Current fee tier: maker {(state.fees.maker * 100).toFixed(2)}% · taker {(state.fees.taker * 100).toFixed(2)}%
+          </div>
+        </Card>
+
+        {/* Universe */}
+        <Card className="p-4">
+          <div className="mb-3 flex items-center gap-2 text-sm font-medium text-slate-200">
+            <Globe size={15} className="text-cyan-400" /> Universe & liquidity filters
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="flex items-center justify-between rounded-lg border border-white/[0.06] bg-black/20 px-3 py-2 text-xs">
+              <span className="text-slate-300">Include majors (BTC/ETH/SOL)</span>
+              <Toggle checked={draft.universe.includeMajors} onChange={(v) => mut((d) => { d.universe.includeMajors = v })} />
+            </div>
+            <div className="flex items-center justify-between rounded-lg border border-white/[0.06] bg-black/20 px-3 py-2 text-xs">
+              <span className="text-slate-300">Exclude stablecoins</span>
+              <Toggle checked={draft.universe.excludeStablecoins} onChange={(v) => mut((d) => { d.universe.excludeStablecoins = v })} />
+            </div>
+            <NumField label="Min 24h volume (USDC)" value={draft.universe.minVolumeUsd} step={100000} min={0} onChange={(v) => mut((d) => { d.universe.minVolumeUsd = v })} />
+            <NumField label="Max spread (bps)" value={draft.universe.maxSpreadBps} step={1} min={1} onChange={(v) => mut((d) => { d.universe.maxSpreadBps = v })} />
+          </div>
+          <div className="mt-3 text-[11px] text-slate-500">Spot USDC pairs only. Candidates are re-scanned each control cycle.</div>
+        </Card>
+
+        {/* LLM */}
+        <Card className="p-4">
+          <div className="mb-3 flex items-center gap-2 text-sm font-medium text-slate-200">
+            <BrainCircuit size={15} className="text-violet-400" /> LLM assistant (opencode-go)
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="flex items-center justify-between rounded-lg border border-white/[0.06] bg-black/20 px-3 py-2 text-xs">
+              <span className="text-slate-300">Enable LLM calls</span>
+              <Toggle checked={draft.llm.enabled} onChange={(v) => mut((d) => { d.llm.enabled = v })} />
+            </div>
+            <div className="flex items-center justify-between rounded-lg border border-white/[0.06] bg-black/20 px-3 py-2 text-xs">
+              <span className="text-slate-300">Classifier on approvals</span>
+              <Toggle checked={draft.llm.classifyEnabled} onChange={(v) => mut((d) => { d.llm.classifyEnabled = v })} />
+            </div>
+            <Field label="Model (provider/model)" hint="opencode run --model">
+              <input className={inputCls} value={draft.llm.model} onChange={(e) => mut((d) => { d.llm.model = e.target.value })} />
+            </Field>
+          </div>
+          <div className="mt-3 grid grid-cols-3 gap-2 text-[11px]">
+            <div className="rounded-lg border border-white/[0.06] bg-black/20 p-2.5">
+              <div className="text-slate-500">Calls today</div>
+              <div className="mt-0.5 text-base font-semibold tabular-nums text-slate-100">{state.bot.llm.callsToday}</div>
+            </div>
+            <div className="rounded-lg border border-white/[0.06] bg-black/20 p-2.5">
+              <div className="text-slate-500">Tokens today</div>
+              <div className="mt-0.5 text-base font-semibold tabular-nums text-slate-100">{(state.bot.llm.promptTokensToday + state.bot.llm.completionTokensToday).toLocaleString()}</div>
+            </div>
+            <div className="rounded-lg border border-white/[0.06] bg-black/20 p-2.5">
+              <div className="text-slate-500">Cost today</div>
+              <div className="mt-0.5 text-base font-semibold tabular-nums text-slate-100">${state.bot.llm.costTodayUsd.toFixed(4)}</div>
+            </div>
+          </div>
+          {state.llmUsage.length ? (
+            <div className="mt-3 max-h-28 overflow-y-auto rounded-lg border border-white/[0.06] bg-black/20 p-2 text-[10px]">
+              <table className="w-full text-left">
+                <thead className="text-slate-500">
+                  <tr>
+                    <th className="pb-1 font-medium">When</th>
+                    <th className="pb-1 font-medium">Purpose</th>
+                    <th className="pb-1 text-right font-medium">In / Out</th>
+                    <th className="pb-1 text-right font-medium">Cost</th>
+                  </tr>
+                </thead>
+                <tbody className="text-slate-400">
+                  {state.llmUsage.slice(0, 10).map((u, i) => (
+                    <tr key={i}>
+                      <td className="py-0.5 pr-2">{tsShort(u.ts)}</td>
+                      <td className="py-0.5 pr-2">{u.purpose}</td>
+                      <td className="py-0.5 pr-2 text-right tabular-nums">{u.promptTokens} / {u.completionTokens}</td>
+                      <td className="py-0.5 text-right tabular-nums">${u.costUsd.toFixed(4)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : null}
+        </Card>
+      </div>
+
+      {/* Policy matrix */}
+      <Card className="p-4">
+        <div className="mb-3 flex items-center gap-2 text-sm font-medium text-slate-200">
+          <SlidersHorizontal size={15} className="text-amber-400" /> Autonomy — what can happen without your approval
+        </div>
+        <div className="mb-3 text-[11px] text-slate-500">
+          <span className="text-emerald-300">auto</span> = the bot does it immediately within guardrails · <span className="text-amber-300">approval</span> = waits in the Approvals inbox · <span className="text-rose-300">forbidden</span> = never.
+        </div>
+        <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+          {ACTION_KINDS.map((k: ActionKind) => (
+            <div key={k} className="flex items-center justify-between gap-3 rounded-xl border border-white/[0.06] bg-black/20 px-3 py-2">
+              <div className="min-w-0">
+                <div className="truncate text-xs font-medium text-slate-200">{ACTION_LABELS[k]}</div>
+                <div className="truncate font-mono text-[10px] text-slate-500">{k}</div>
+              </div>
+              <select
+                value={matrix[k]}
+                onChange={(e) => mut((d) => { d.policy.matrix[k] = e.target.value as PolicyMode })}
+                className={'rounded-lg border border-white/10 bg-black/50 px-2 py-1 text-xs outline-none ' + modeTone(matrix[k])}
+              >
+                <option value="auto">auto</option>
+                <option value="approval">approval</option>
+                <option value="forbidden">forbidden</option>
+              </select>
+            </div>
+          ))}
+        </div>
+      </Card>
+
+      {/* Risk caps */}
+      <Card className="p-4">
+        <div className="mb-3 flex items-center gap-2 text-sm font-medium text-slate-200">
+          <Shield size={15} className="text-rose-400" /> Risk caps
+        </div>
+        <div className="grid gap-3 sm:grid-cols-3 xl:grid-cols-4">
+          <NumField label="Max open positions" value={caps.maxPositions} step={1} min={1} max={20} onChange={(v) => mut((d) => { d.policy.caps.maxPositions = v })} />
+          <NumField label="Max % of equity per position" value={caps.maxPositionPct} step={5} min={1} max={100} onChange={(v) => mut((d) => { d.policy.caps.maxPositionPct = v })} />
+          <NumField label="Daily loss breaker (%)" hint="exit all to USDC + cooldown" value={caps.dailyLossPct} step={0.5} min={0.1} onChange={(v) => mut((d) => { d.policy.caps.dailyLossPct = v })} />
+          <NumField label="Cooldown after loss (min)" hint="pause new entries · 0 = off" value={caps.cooldownMinutes} step={5} min={0} onChange={(v) => mut((d) => { d.policy.caps.cooldownMinutes = v })} />
+          <NumField label="Max order size (USDC)" hint="0 = no cap" value={caps.maxOrderUsdc} step={1} min={0} onChange={(v) => mut((d) => { d.policy.caps.maxOrderUsdc = v })} />
+          <NumField label="Auto-entry max (USDC)" hint="0 = unused" value={caps.autoEntryMaxUsdc} step={1} min={0} onChange={(v) => mut((d) => { d.policy.caps.autoEntryMaxUsdc = v })} />
+          <NumField label="Min candidate score" value={caps.minScore} step={1} min={0} max={100} onChange={(v) => mut((d) => { d.policy.caps.minScore = v })} />
+          <NumField label="Min reward:risk" value={caps.minRiskReward} step={0.1} min={0} onChange={(v) => mut((d) => { d.policy.caps.minRiskReward = v })} />
+          <NumField label="Trail (%)" hint="below high-water mark" value={Number((caps.trailPct * 100).toFixed(3))} step={0.5} min={0.5} max={50} onChange={(v) => mut((d) => { d.policy.caps.trailPct = v / 100 })} />
+          <NumField label="Trail min step (%)" value={Number((caps.trailMinStepPct * 100).toFixed(3))} step={0.25} min={0.1} max={50} onChange={(v) => mut((d) => { d.policy.caps.trailMinStepPct = v / 100 })} />
+          <NumField label="Trail throttle (seconds)" value={caps.trailThrottleSec} step={5} min={0} onChange={(v) => mut((d) => { d.policy.caps.trailThrottleSec = v })} />
+          <NumField label="Stop limit gap (%)" hint="limit below stop trigger" value={Number((caps.limitGapPct * 100).toFixed(3))} step={0.25} min={0} max={50} onChange={(v) => mut((d) => { d.policy.caps.limitGapPct = v / 100 })} />
+        </div>
+        <div className="mt-3 text-[11px] leading-relaxed text-slate-500">
+          Cooldown pauses <strong className="text-slate-300">new entries/adds only</strong> after a losing exit, stop-loss fill or the daily loss breaker — exits, stop ratchets and take-profits stay active, and trading resumes automatically when the timer ends (same day). Set it to 0 to disable.
+        </div>
+      </Card>
+
+      {/* Overdrive */}
+      <Card className="p-4">
+        <div className="mb-3 flex items-center gap-2 text-sm font-medium text-slate-200">
+          <Rocket size={15} className="text-violet-400" /> Overdrive (after the daily goal is reached)
+        </div>
+        <div className="grid gap-3 sm:grid-cols-3">
+          <NumField label="Trail factor (× normal trail)" value={draft.policy.overdrive.trailFactor} step={0.1} min={0.1} max={1} onChange={(v) => mut((d) => { d.policy.overdrive.trailFactor = v })} />
+          <NumField label="New-entry size factor" value={draft.policy.overdrive.sizeFactor} step={0.1} min={0} max={1} onChange={(v) => mut((d) => { d.policy.overdrive.sizeFactor = v })} />
+          <div className="flex items-center justify-between rounded-lg border border-white/[0.06] bg-black/20 px-3 py-2 text-xs">
+            <span className="text-slate-300">Protect equity floor (goal level)</span>
+            <Toggle checked={draft.policy.overdrive.floorEnabled} onChange={(v) => mut((d) => { d.policy.overdrive.floorEnabled = v })} />
+          </div>
+        </div>
+        <div className="mt-3 text-[11px] leading-relaxed text-slate-500">
+          Once the day hits its goal, the bot keeps trading with a tighter trail (×{draft.policy.overdrive.trailFactor}) and smaller new entries (×{draft.policy.overdrive.sizeFactor}).
+          {draft.policy.overdrive.floorEnabled ? ' If equity falls back to the day’s goal level, it exits to USDC and pauses for the day.' : ' No equity floor protection.'}
+        </div>
+      </Card>
+    </div>
+  )
+}

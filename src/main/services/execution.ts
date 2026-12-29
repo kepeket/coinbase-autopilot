@@ -1,0 +1,156 @@
+import { randomUUID } from 'node:crypto'
+import type { Adapter } from '../coinbase/adapter'
+import { normalizeOrder } from '../coinbase/adapter'
+import type { Db } from '../db'
+import type { FeeRates, Intent, OrderView } from '../../shared/types'
+import type { PaperBroker } from './paper'
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+const isCanceled = (status: string) => status.toUpperCase().startsWith('CANCEL') || status.toUpperCase() === 'EXPIRED'
+const isFilled = (status: string) => ['FILLED', 'DONE'].includes(status.toUpperCase())
+
+export interface ExecResult {
+  ok: boolean
+  message: string
+  orderId?: string
+  paper?: boolean
+  /** realized P&L for paper exits (used for post-loss cooldown) */
+  pnl?: number
+}
+
+export interface ExecContext {
+  fees: FeeRates
+  paper: boolean
+  bestBid?: number
+  bestAsk?: number
+}
+
+export class ExecutionService {
+  constructor(private db: Db, private adapter: Adapter, private paper: PaperBroker) {}
+
+  private async cancelVerified(id: string): Promise<OrderView> {
+    await this.adapter.cancel([id])
+    let o = normalizeOrder(await this.adapter.order(id))
+    for (let i = 0; i < 4 && o.status.toUpperCase() === 'OPEN'; i++) {
+      await sleep(350)
+      o = normalizeOrder(await this.adapter.order(id))
+    }
+    this.db.saveOrder(o)
+    return o
+  }
+
+  async execute(intent: Intent, ctx: ExecContext): Promise<ExecResult> {
+    if (ctx.paper) return this.paper.execute(intent, ctx)
+    try {
+      switch (intent.kind) {
+        case 'entry.new':
+        case 'position.add':
+          return await this.execEntry(intent)
+        case 'stop.ratchet':
+          return await this.execRatchet(intent)
+        case 'exit.toUsdc':
+        case 'exit.market':
+          return await this.execExit(intent)
+        default:
+          return { ok: false, message: `unsupported intent ${intent.kind}` }
+      }
+    } catch (e: any) {
+      return { ok: false, message: e?.message || String(e) }
+    }
+  }
+
+  private async execEntry(intent: Intent): Promise<ExecResult> {
+    const product = intent.product!
+    const params: Record<string, any> = {
+      product_id: product,
+      side: 'BUY',
+      type: 'limit',
+      base_size: String(intent.params.baseSize),
+      limit_price: String(intent.params.limitPrice),
+      post_only: true,
+      attached_take_profit_price: String(intent.params.takeProfitPrice),
+      attached_stop_loss_price: String(intent.params.stopTriggerPrice),
+      client_order_id: randomUUID()
+    }
+    const res = await this.adapter.create(params)
+    if (!res?.order_id) throw new Error(`create returned no order_id: ${JSON.stringify(res).slice(0, 200)}`)
+    const o = normalizeOrder(await this.adapter.order(res.order_id))
+    this.db.saveOrder(o)
+    return { ok: true, message: `Entry order ${o.status} (${res.order_id})`, orderId: res.order_id }
+  }
+
+  private async execRatchet(intent: Intent): Promise<ExecResult> {
+    const product = intent.product!
+    const open = (await this.adapter.openOrders()).map(normalizeOrder)
+    const sellOrders = open.filter((o) => o.productId === product && o.side === 'SELL')
+    // Prefer the active attached bracket (TP+SL in one order); otherwise a standalone stop_limit.
+    const cur = sellOrders.find((o) => o.type === 'TAKE_PROFIT_STOP_LOSS') || sellOrders.find((o) => o.type === 'STOP_LIMIT' || o.stopPrice != null) || null
+    if (!cur) return { ok: false, message: 'no open stop order found to replace' }
+    const isBracket = cur.type === 'TAKE_PROFIT_STOP_LOSS'
+    const after = await this.cancelVerified(cur.orderId)
+    if (isFilled(after.status)) return { ok: false, message: 'stop filled during move — position exited' }
+    if (!isCanceled(after.status)) {
+      return { ok: false, message: `cancel of ${cur.orderId} not confirmed (status ${after.status}); no replacement created` }
+    }
+    let params: Record<string, any>
+    if (isBracket) {
+      // Cancelling the bracket also removes the take-profit, so recreate a bracket with the same TP
+      // and the higher stop trigger.
+      if (cur.limitPrice == null) return { ok: false, message: 'bracket order has no take-profit price to preserve' }
+      params = {
+        product_id: product,
+        side: 'SELL',
+        type: 'bracket',
+        base_size: String(intent.params.baseSize),
+        limit_price: String(cur.limitPrice),
+        stop_price: String(intent.params.stopPrice),
+        client_order_id: randomUUID()
+      }
+    } else {
+      params = {
+        product_id: product,
+        side: 'SELL',
+        type: 'stop_limit',
+        base_size: String(intent.params.baseSize),
+        limit_price: String(intent.params.limitPrice),
+        stop_price: String(intent.params.stopPrice),
+        stop_direction: 'down',
+        client_order_id: randomUUID()
+      }
+    }
+    const res = await this.adapter.create(params)
+    if (!res?.order_id) throw new Error(`replacement create returned no order_id: ${JSON.stringify(res).slice(0, 200)}`)
+    const o = normalizeOrder(await this.adapter.order(res.order_id))
+    this.db.saveOrder(o)
+    if (o.status.toUpperCase() !== 'OPEN') return { ok: false, message: `replacement ${res.order_id} is ${o.status} (expected OPEN)`, orderId: res.order_id }
+    const note = isBracket
+      ? `Stop raised to ${intent.params.stopPrice} (take-profit kept at ${cur.limitPrice}), order ${res.order_id}`
+      : `Stop raised to ${intent.params.stopPrice} (limit ${intent.params.limitPrice}), order ${res.order_id}`
+    return { ok: true, message: note, orderId: res.order_id }
+  }
+
+  private async execExit(intent: Intent): Promise<ExecResult> {
+    const product = intent.product!
+    const open = (await this.adapter.openOrders()).map(normalizeOrder)
+    const sells = open.filter((o) => o.productId === product && o.side === 'SELL')
+    for (const s of sells) {
+      const after = await this.cancelVerified(s.orderId)
+      if (isFilled(after.status)) return { ok: false, message: 'position closed while cancelling protective orders' }
+      if (!isCanceled(after.status)) {
+        return { ok: false, message: `could not cancel ${s.orderId} (status ${after.status}); aborting exit` }
+      }
+    }
+    const params: Record<string, any> = {
+      product_id: product,
+      side: 'SELL',
+      type: 'market',
+      base_size: String(intent.params.baseSize),
+      client_order_id: randomUUID()
+    }
+    const res = await this.adapter.create(params)
+    if (!res?.order_id) throw new Error(`sell returned no order_id: ${JSON.stringify(res).slice(0, 200)}`)
+    const o = normalizeOrder(await this.adapter.order(res.order_id))
+    this.db.saveOrder(o)
+    return { ok: true, message: `Exit order ${o.status} (${res.order_id})`, orderId: res.order_id }
+  }
+}

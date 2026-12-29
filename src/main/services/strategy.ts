@@ -1,0 +1,154 @@
+import { affordableQty } from '../../shared/fees'
+import { STABLECOINS } from '../../shared/defaults'
+import { ceilToIncrement, floorToIncrement } from '../../shared/money'
+import type { Candidate, DayState, FeeRates, Intent, OrderView, PositionView, ProductInfo, Settings } from '../../shared/types'
+
+export interface StrategyInput {
+  settings: Settings
+  fees: FeeRates
+  day: DayState
+  positions: PositionView[]
+  openOrders: OrderView[]
+  candidates: Candidate[]
+  usdcAvailable: number
+  equity: number
+  products: Map<string, ProductInfo>
+  pendingKeys: Set<string>
+  /** epoch ms; new entries/adds are skipped while now < cooldownUntil */
+  cooldownUntil?: number
+  now: number
+}
+
+export interface StrategyOutput {
+  intents: Intent[]
+  trailing: Record<string, { hwm: number; trailPct: number; lastMoveAt?: number }>
+  overdrive: boolean
+  breaker: boolean
+  floorBreach: boolean
+}
+
+export class StrategyEngine {
+  build(input: StrategyInput): StrategyOutput {
+    const { settings, fees, day, positions, openOrders, products } = input
+    const caps = settings.policy.caps
+    const intents: Intent[] = []
+    const trailing: StrategyOutput['trailing'] = {}
+    const overdrive = day.overdrive
+    const breaker = day.pnlPct <= -Math.abs(caps.dailyLossPct) && !day.breakerTriggered
+    const floorBreach = day.equityFloor !== null && day.equity < day.equityFloor && !day.breakerTriggered
+
+    if (settings.killSwitch) {
+      return { intents, trailing, overdrive, breaker: false, floorBreach: false }
+    }
+
+    // 1. Protective exits: daily loss breaker or overdrive equity floor breach
+    if (breaker || floorBreach) {
+      for (const p of positions) {
+        if (!(p.qty > 0)) continue
+        intents.push({
+          kind: 'exit.toUsdc',
+          product: p.product,
+          params: { baseSize: p.qty },
+          reason: breaker
+            ? `Daily loss breaker: day P&L ${day.pnlPct.toFixed(2)}% <= -${Math.abs(caps.dailyLossPct)}%`
+            : `Overdrive floor breached: equity ${day.equity.toFixed(2)} < floor ${(day.equityFloor ?? 0).toFixed(2)}`,
+          summary: `Exit ${p.product} to USDC`,
+          meta: { breaker, floorBreach }
+        })
+      }
+      return { intents, trailing, overdrive, breaker, floorBreach }
+    }
+
+    // 2. Position management — ratchet trailing stops up
+    for (const p of positions) {
+      if (!(p.qty > 0) || p.mark === null || p.stopPrice === null || p.stopPrice === undefined) continue
+      const prod = products.get(p.product)
+      if (!prod) continue
+      const priceInc = prod.price_increment || '0.000001'
+      const baseInc = prod.base_increment || '1'
+      const prev = p.trailing
+      const trailPct = Math.max(0.005, caps.trailPct * (overdrive ? settings.policy.overdrive.trailFactor : 1))
+      const hwm = Math.max(prev?.hwm ?? 0, p.mark)
+      trailing[p.product] = { hwm, trailPct, lastMoveAt: prev?.lastMoveAt }
+
+      const desiredStop = floorToIncrement(hwm * (1 - trailPct), priceInc)
+      const minStep = Math.max(Number(priceInc), ceilToIncrement(p.mark * caps.trailMinStepPct, priceInc))
+      const throttled = input.now - (prev?.lastMoveAt ?? 0) >= caps.trailThrottleSec * 1000
+      if (!throttled) continue
+      if (!(desiredStop >= p.stopPrice + minStep && desiredStop < p.mark)) continue
+
+      const limit = floorToIncrement(desiredStop * (1 - caps.limitGapPct), priceInc)
+      const stopOrder = openOrders.find((o) => o.orderId === p.stopOrderId)
+      let baseSize = stopOrder?.baseSize && stopOrder.baseSize > 0 ? stopOrder.baseSize : 0
+      if (!(baseSize > 0)) {
+        baseSize = Number((Math.floor(p.qty / Number(baseInc) + 1e-9) * Number(baseInc)).toFixed(10))
+      }
+      if (!(baseSize > 0) || !(limit > 0)) continue
+      intents.push({
+        kind: 'stop.ratchet',
+        product: p.product,
+        params: { baseSize, stopPrice: desiredStop, limitPrice: limit },
+        reason: `Trail ${(trailPct * 100).toFixed(1)}% below ${hwm.toPrecision(6)} high`,
+        summary: `Raise ${p.product} stop ${p.stopPrice} -> ${desiredStop} (limit ${limit})`,
+        meta: { trailing: trailing[p.product], previousStop: p.stopPrice }
+      })
+    }
+
+    // 3. New entries — at most one per cycle, best candidate first.
+    // Only tradable, non-stable positions count toward the position cap (untradable holdings
+    // like ICNT or stablecoins like EURC still count in equity but must not block new trades).
+    const managedCount = positions.filter(
+      (p) => p.qty > 0 && products.has(p.product) && !STABLECOINS.has(p.product.split('-')[0])
+    ).length
+    const coolingDown = !!input.cooldownUntil && input.now < input.cooldownUntil
+    if (input.candidates.length && managedCount < caps.maxPositions && !coolingDown) {
+      const held = new Set(positions.filter((p) => p.qty > 0).map((p) => p.product))
+      const openBuyProducts = new Set(openOrders.filter((o) => o.side === 'BUY' && o.status === 'OPEN').map((o) => o.productId))
+      let budget = Math.min(input.usdcAvailable, (input.equity * caps.maxPositionPct) / 100)
+      if (caps.maxOrderUsdc > 0) budget = Math.min(budget, caps.maxOrderUsdc)
+      if (overdrive) budget *= settings.policy.overdrive.sizeFactor
+      if (budget >= 1) {
+        for (const c of input.candidates) {
+          if (c.score < caps.minScore) break
+          if (held.has(c.product) || openBuyProducts.has(c.product)) continue
+          if (input.pendingKeys.has(`entry.new:${c.product}`)) continue
+          if (c.proposal.riskReward < caps.minRiskReward) continue
+          if (c.flags.includes('low-rr') || c.flags.includes('wide-stop') || c.flags.includes('parabolic')) continue
+          const prod = products.get(c.product)
+          if (!prod) continue
+          const priceInc = prod.price_increment || '0.000001'
+          const baseInc = prod.base_increment || '1'
+          const entry = floorToIncrement(c.proposal.entry, priceInc)
+          const size = affordableQty(budget, entry, fees.maker, baseInc)
+          const baseMin = Number(prod.base_min_size || baseInc)
+          const quoteMin = Number(prod.quote_min_size || 1)
+          if (size < baseMin) continue
+          if (size * entry < quoteMin) continue
+          const notional = size * entry
+          const takeProfit = c.proposal.takeProfit
+          const stop = c.proposal.stop
+          intents.push({
+            kind: 'entry.new',
+            product: c.product,
+            params: {
+              baseSize: size,
+              limitPrice: entry,
+              postOnly: true,
+              takeProfitPrice: takeProfit,
+              stopTriggerPrice: stop,
+              stopLimitPrice: c.proposal.stopLimit,
+              orderUsdc: notional,
+              sizeUsdc: notional
+            },
+            reason: `Score ${c.score}: ${c.reasons.slice(0, 4).join('; ')}`,
+            summary: `Buy ${size} ${c.product.split('-')[0]} @ ${entry} (TP ${takeProfit}, SL ${stop})`,
+            meta: { candidate: c, score: c.score }
+          })
+          break
+        }
+      }
+    }
+
+    return { intents, trailing, overdrive, breaker, floorBreach }
+  }
+}

@@ -1,0 +1,20 @@
+node_modules/
+out/
+dist/
+*.log
+.DS_Store
+.trailing-stop-state.json
+data/
+
+# local-only agent memory / credentials / runtime data
+AGENTS.md
+CLAUDE.md
+.env
+.env.*
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+*.pem
+*.key

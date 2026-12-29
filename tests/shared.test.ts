@@ -1,0 +1,441 @@
+import { describe, expect, it } from 'vitest'
+import { affordableQty, grossNeededForNet, netPct, targetPriceForNet } from '../src/shared/fees'
+import { ceilToIncrement, floorToIncrement, roundToIncrement } from '../src/shared/money'
+import { atrSeries, ema, emaSeries, normalizeCandles, rsi, rsiSeries, swingLow, type Candle } from '../src/shared/indicators'
+import { createDefaultSettings, createDefaultPolicy, mergeSettings } from '../src/shared/defaults'
+import { evaluatePolicy } from '../src/shared/policy'
+import { sanitizeSettingsPatch } from '../src/main/services/llm'
+import { Db } from '../src/main/db'
+import { normalizeOrder } from '../src/main/coinbase/adapter'
+import { dayDisplayStatus } from '../src/shared/day'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+describe('money increments', () => {
+  it('rounds to price increments', () => {
+    expect(roundToIncrement(0.00349149, '0.000001')).toBe(0.003491)
+    expect(floorToIncrement(0.0034919, '0.000001')).toBe(0.003491)
+    expect(ceilToIncrement(0.0034911, '0.000001')).toBe(0.003492)
+    expect(roundToIncrement(1234.5678, '1')).toBe(1235)
+    expect(floorToIncrement(0.99999999, '0.00000001')).toBe(0.99999999)
+  })
+})
+
+describe('fee-aware math', () => {
+  it('computes gross needed for +6% net', () => {
+    expect(grossNeededForNet(0.06, 0.0025, 0.0025)).toBeCloseTo(0.06534, 4)
+    expect(grossNeededForNet(0.06, 0.005, 0.005)).toBeCloseTo(0.07066, 4)
+    expect(grossNeededForNet(0.06, 0.0025, 0.005)).toBeCloseTo(0.0680, 3)
+  })
+  it('target price for +6% net actually nets >= 6%', () => {
+    const entry = 0.003491
+    const tp = targetPriceForNet(entry, 0.06, 0.0025, 0.0025, '0.000001')
+    expect(netPct(entry, tp, 0.0025, 0.0025)).toBeGreaterThanOrEqual(0.06)
+    expect(netPct(entry, tp, 0.0025, 0.0025)).toBeLessThan(0.061)
+  })
+  it('sizes affordable quantity aligned to base increment', () => {
+    // PUMP example: 7.7993 USDC, price 0.003491, maker 0.25%, whole units
+    expect(affordableQty(7.7993, 0.003491, 0.0025, 1)).toBe(2228)
+    expect(affordableQty(7.7993, 0.003491, 0.005, 1)).toBe(2223)
+    expect(affordableQty(100, 48000, 0.0025, '0.00000001')).toBe(0.00207813)
+  })
+})
+
+function synthCandles(n: number, granSec: number): Candle[] {
+  const out: Candle[] = []
+  const now = Math.floor(Date.now() / 1000)
+  let prev = 1
+  for (let i = 0; i < n; i++) {
+    const chg = i % 5 === 4 ? -0.002 : 0.0015
+    const close = prev * (1 + chg)
+    const open = prev
+    out.push({
+      start: now - (n - i) * granSec,
+      open,
+      high: Math.max(open, close) * 1.012,
+      low: Math.min(open, close) * 0.988,
+      close,
+      volume: 1000
+    })
+    prev = close
+  }
+  return out
+}
+
+describe('indicators', () => {
+  const candles = synthCandles(260, 3600)
+  const closes = candles.map((c) => c.close)
+  it('normalizes newest-first string candles into ascending numbers', () => {
+    const raw = candles
+      .slice(0, 3)
+      .reverse()
+      .map((c) => ({ ...c, open: String(c.open), close: String(c.close) }))
+    const norm = normalizeCandles(raw)
+    expect(norm[0].start).toBeLessThan(norm[2].start)
+    expect(typeof norm[0].close).toBe('number')
+  })
+  it('EMA is defined only after enough bars and rises on an uptrend', () => {
+    const s = emaSeries(closes, 20)
+    expect(s[18]).toBeNull()
+    expect(s[19]).not.toBeNull()
+    expect(ema(closes, 20)!).toBeGreaterThan(ema(closes, 50)!)
+    expect(ema(closes, 50)!).toBeGreaterThan(ema(closes, 200) ?? 0)
+  })
+  it('RSI stays in 0..100 and reflects an uptrend', () => {
+    const r = rsi(closes, 14)
+    expect(r).not.toBeNull()
+    expect(r!).toBeGreaterThan(50)
+    expect(r!).toBeLessThanOrEqual(100)
+    expect(rsiSeries(closes, 14)[14]).not.toBeNull()
+  })
+  it('ATR and swing low are positive / below price', () => {
+    const atr = atrSeries(candles, 14)
+    expect(atr[candles.length - 1]!).toBeGreaterThan(0)
+    const low = swingLow(candles, 6)
+    expect(low!).toBeLessThan(closes[closes.length - 1])
+  })
+})
+
+describe('policy matrix & guardrails', () => {
+  const settings = createDefaultSettings()
+  it('defaults: entries need approval, ratchets auto, widening forbidden', () => {
+    expect(settings.policy.matrix['entry.new']).toBe('approval')
+    expect(settings.policy.matrix['stop.ratchet']).toBe('auto')
+    expect(settings.policy.matrix['stop.widen']).toBe('forbidden')
+  })
+  it('ratchet guardrails: only up, below mark, min step', () => {
+    const ok = evaluatePolicy(settings, { kind: 'stop.ratchet', product: 'X-USDC', params: { stopPrice: 1.05 }, reason: '' }, { currentStop: 1.0, newStop: 1.05, mark: 1.1, minStep: 0.02 })
+    expect(ok.mode).toBe('auto')
+    const lower = evaluatePolicy(settings, { kind: 'stop.ratchet', product: 'X-USDC', params: { stopPrice: 0.9 }, reason: '' }, { currentStop: 1.0, newStop: 0.9, mark: 1.1, minStep: 0.02 })
+    expect(lower.mode).toBe('forbidden')
+    const tooSmall = evaluatePolicy(settings, { kind: 'stop.ratchet', product: 'X-USDC', params: { stopPrice: 1.005 }, reason: '' }, { currentStop: 1.0, newStop: 1.005, mark: 1.1, minStep: 0.02 })
+    expect(tooSmall.mode).toBe('forbidden')
+    const aboveMark = evaluatePolicy(settings, { kind: 'stop.ratchet', product: 'X-USDC', params: { stopPrice: 1.2 }, reason: '' }, { currentStop: 1.0, newStop: 1.2, mark: 1.1, minStep: 0.02 })
+    expect(aboveMark.mode).toBe('forbidden')
+  })
+  it('entry approval vs caps', () => {
+    const base = evaluatePolicy(settings, { kind: 'entry.new', product: 'X-USDC', params: {}, reason: '' }, { orderUsdc: 50 })
+    expect(base.mode).toBe('approval')
+    const auto = mergeSettings({ policy: { ...settings.policy, matrix: { ...settings.policy.matrix, 'entry.new': 'auto' }, caps: { ...settings.policy.caps, maxOrderUsdc: 100 } } })
+    expect(evaluatePolicy(auto, { kind: 'entry.new', product: 'X-USDC', params: {}, reason: '' }, { orderUsdc: 50 }).mode).toBe('auto')
+    expect(evaluatePolicy(auto, { kind: 'entry.new', product: 'X-USDC', params: {}, reason: '' }, { orderUsdc: 500 }).mode).toBe('forbidden')
+  })
+  it('lowering take-profit asks for approval even if auto', () => {
+    const r = evaluatePolicy(settings, { kind: 'tp.set', product: 'X-USDC', params: { price: 1.0 }, reason: '' }, { currentTp: 1.1, newTp: 1.0 })
+    expect(r.mode).toBe('approval')
+  })
+  it('widen stop is never auto', () => {
+    const r = evaluatePolicy(settings, { kind: 'stop.widen', product: 'X-USDC', params: {}, reason: '' })
+    expect(r.mode).not.toBe('auto')
+  })
+})
+
+describe('chat patch sanitizer', () => {
+  it('accepts safe settings and rejects mode/kill switch', () => {
+    const p = sanitizeSettingsPatch({
+      goalValue: 4,
+      mode: 'live',
+      killSwitch: true,
+      policy: { matrix: { 'entry.new': 'auto' }, caps: { trailPct: 0.05, bogus: 5 } },
+      universe: { maxSpreadBps: 12 },
+      evil: 'x'
+    }) as any
+    expect(p.goalValue).toBe(4)
+    expect(p.mode).toBeUndefined()
+    expect(p.killSwitch).toBeUndefined()
+    expect(p.evil).toBeUndefined()
+    expect(p.policy.matrix['entry.new']).toBe('auto')
+    expect(p.policy.caps.trailPct).toBe(0.05)
+    expect(p.policy.caps.bogus).toBeUndefined()
+    expect(p.universe.maxSpreadBps).toBe(12)
+  })
+  it('rejects empty/garbage patches', () => {
+    expect(sanitizeSettingsPatch(null)).toBeNull()
+    expect(sanitizeSettingsPatch({ mode: 'live' })).toBeNull()
+    expect(sanitizeSettingsPatch({ goalValue: 'abc' })).toBeNull()
+  })
+})
+
+describe('database', () => {
+  it('persists core entities', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'trader-db-'))
+    const db = new Db(join(dir, 'test.db'))
+    db.kvSet('settings', { goalValue: 6 })
+    expect(db.kvGet<any>('settings').goalValue).toBe(6)
+
+    db.upsertCandles('X-USDC', '1h', [{ start: 100, open: 1, high: 2, low: 0.5, close: 1.5, volume: 10 }])
+    db.upsertCandles('X-USDC', '1h', [{ start: 100, open: 1, high: 2, low: 0.5, close: 1.6, volume: 11 }])
+    expect(db.getCandles('X-USDC', '1h')).toHaveLength(1)
+    expect(db.getCandles('X-USDC', '1h')[0].close).toBe(1.6)
+
+    db.saveFills([
+      { tradeId: 't1', productId: 'X-USDC', side: 'BUY', price: 1, size: 10, commission: 0.0025, time: '2026-12-29T10:00:00.000Z' },
+      { tradeId: 't1', productId: 'X-USDC', side: 'BUY', price: 1, size: 10, commission: 0.0025, time: '2026-12-29T10:00:00.000Z' }
+    ])
+    expect(db.fillsForProduct('X-USDC')).toHaveLength(1)
+    expect(db.feesSince('2026-12-29T00:00:00.000Z')).toBeCloseTo(0.0025)
+
+    db.addDecision('c1', 'test', 'hello', { a: 1 })
+    expect(db.listDecisions(5)[0].summary).toBe('hello')
+
+    const cid = db.addChat({ ts: new Date().toISOString(), role: 'user', content: 'hi' })
+    expect(db.listChat(5).some((m) => m.id === cid)).toBe(true)
+
+    db.close()
+  })
+
+  it('separates paper vs production decisions and approvals, and migrates legacy rows', async () => {
+    const { DatabaseSync } = await import('node:sqlite')
+    const dir = mkdtempSync(join(tmpdir(), 'trader-db-scope-'))
+    const path = join(dir, 'legacy.db')
+    // Simulate an old production DB created before the scope columns existed.
+    const raw = new DatabaseSync(path)
+    raw.exec(`
+      CREATE TABLE approvals (id TEXT PRIMARY KEY, created_at TEXT, expires_at TEXT, intent TEXT NOT NULL,
+        status TEXT NOT NULL, preview TEXT, classifier TEXT, decision_note TEXT, error TEXT, decided_at TEXT);
+      CREATE TABLE decisions (id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, cycle_id TEXT, kind TEXT, summary TEXT, data TEXT);
+    `)
+    const paperApprovalId = 'appr-paper'
+    raw.prepare('INSERT INTO approvals (id, created_at, expires_at, intent, status, preview) VALUES (?,?,?,?,?,?)').run(
+      paperApprovalId,
+      '2026-12-29T18:00:00Z',
+      '2026-12-29T18:15:00Z',
+      JSON.stringify({ kind: 'entry.new', product: 'X-USDC', params: {}, reason: 'test' }),
+      'expired',
+      JSON.stringify({ paper: true, baseSize: 1 })
+    )
+    raw.prepare('INSERT INTO decisions (ts, cycle_id, kind, summary, data) VALUES (?,?,?,?,?)').run(
+      '2026-12-29T18:00:01Z',
+      null,
+      'approval.requested',
+      'paper buy',
+      JSON.stringify({ approvalId: paperApprovalId })
+    )
+    raw.prepare('INSERT INTO decisions (ts, cycle_id, kind, summary, data) VALUES (?,?,?,?,?)').run(
+      '2026-12-29T18:01:00Z',
+      null,
+      'paper.resync',
+      'Paper resynced',
+      '{}'
+    )
+    raw.prepare('INSERT INTO decisions (ts, cycle_id, kind, summary, data) VALUES (?,?,?,?,?)').run(
+      '2026-12-29T18:02:00Z',
+      null,
+      'history.backfill',
+      'Backfilled history',
+      '{}'
+    )
+    raw.close()
+
+    const db = new Db(path)
+    const paperDecisions = db.listDecisions(20, 'paper')
+    const prodDecisions = db.listDecisions(20, 'production')
+    expect(paperDecisions.map((d) => d.kind).sort()).toEqual(['approval.requested', 'paper.resync'])
+    expect(prodDecisions.map((d) => d.kind)).toEqual(['history.backfill'])
+    expect(db.listApprovals(undefined, 20, 'paper').map((a) => a.id)).toEqual([paperApprovalId])
+    expect(db.listApprovals(undefined, 20, 'production')).toHaveLength(0)
+
+    // New writes keep filtering correct.
+    db.addDecision(null, 'paper.exit', 'paper tp', {}, 'paper')
+    db.addDecision(null, 'intent.executed', 'live fill', {}, 'production')
+    expect(db.listDecisions(20, 'production').map((d) => d.summary)).toEqual(['live fill', 'Backfilled history'])
+    expect(db.listDecisions(20, 'paper').map((d) => d.kind)).toContain('paper.exit')
+    db.close()
+  })
+})
+
+describe('normalizeOrder — active attached bracket', () => {
+  it('parses TAKE_PROFIT_STOP_LOSS (trigger_bracket_gtc) into stop + take-profit', () => {
+    const raw = {
+      order_id: 'fa4f67d3-1de6-4c2e-a75a-e616ec3f1de8',
+      product_id: 'PUMP-USDC',
+      side: 'SELL',
+      order_type: 'TAKE_PROFIT_STOP_LOSS',
+      status: 'OPEN',
+      order_configuration: {
+        trigger_bracket_gtc: { base_size: '2228', limit_price: '0.00372', stop_trigger_price: '0.00338' }
+      }
+    }
+    const o = normalizeOrder(raw)
+    expect(o.type).toBe('TAKE_PROFIT_STOP_LOSS')
+    expect(o.baseSize).toBe(2228)
+    expect(o.stopPrice).toBeCloseTo(0.00338, 8)
+    expect(o.limitPrice).toBeCloseTo(0.00372, 8)
+    expect(o.attached?.takeProfitPrice).toBeCloseTo(0.00372, 8)
+    expect(o.attached?.stopTriggerPrice).toBeCloseTo(0.00338, 8)
+  })
+  it('still parses stop_limit and limit orders', () => {
+    const stop = normalizeOrder({
+      order_id: 's',
+      product_id: 'X-USDC',
+      side: 'SELL',
+      order_type: 'STOP_LIMIT',
+      status: 'OPEN',
+      order_configuration: { stop_limit_stop_limit_gtc: { base_size: '10', limit_price: '0.0134', stop_price: '0.0136', stop_direction: 'STOP_DIRECTION_STOP_DOWN' } }
+    })
+    expect(stop.stopPrice).toBeCloseTo(0.0136, 8)
+    expect(stop.limitPrice).toBeCloseTo(0.0134, 8)
+    const lim = normalizeOrder({
+      order_id: 'l',
+      product_id: 'X-USDC',
+      side: 'BUY',
+      order_type: 'LIMIT',
+      status: 'OPEN',
+      order_configuration: { limit_limit_gtc: { base_size: '1', limit_price: '2', post_only: true } }
+    })
+    expect(lim.limitPrice).toBe(2)
+    expect(lim.postOnly).toBe(true)
+    expect(lim.stopPrice).toBeNull()
+  })
+})
+
+describe('foresight projections', () => {
+  it('derives daily target %, scenario rates and compound values', async () => {
+    const f = await import('../src/shared/foresight')
+    expect(f.dailyTargetPct({ goalType: 'pct', goalValue: 6 }, 200)).toBe(6)
+    expect(f.dailyTargetPct({ goalType: 'amount', goalValue: 12 }, 200)).toBeCloseTo(6, 8)
+    expect(f.dailyTargetPct({ goalType: 'amount', goalValue: 12 }, 0)).toBe(0)
+    const r = f.scenarioRates(6)
+    expect(r.pessimistic).toBeCloseTo(3, 8)
+    expect(r.realistic).toBe(6)
+    expect(r.optimistic).toBeCloseTo(7.5, 8)
+    expect(f.futureValue(100, 6, 30)).toBeCloseTo(100 * Math.pow(1.06, 30), 6)
+    const series = f.projectSeries(100, r, 30, new Date('2026-12-29T00:00:00Z'))
+    expect(series).toHaveLength(31)
+    expect(series[0].realistic).toBe(100)
+    expect(series[30].realistic).toBeCloseTo(f.futureValue(100, 6, 30), 6)
+    expect(series[30].optimistic).toBeGreaterThan(series[30].realistic)
+    expect(series[30].pessimistic).toBeLessThan(series[30].realistic)
+    const sum = f.horizonSummary(100, r, 365)
+    expect(sum.map((s) => s.scenario)).toEqual(['pessimistic', 'realistic', 'optimistic'])
+    expect(sum[1].multiple).toBeCloseTo(Math.pow(1.06, 365), 4)
+    expect(f.totalNetGainPct(6, 30)).toBeCloseTo((Math.pow(1.06, 30) - 1) * 100, 6)
+  })
+  it('compact formats huge compounded values', async () => {
+    const f = await import('../src/shared/foresight')
+    expect(f.fmtCompactUsd(1234.56)).toBe('$1.23K')
+    expect(f.fmtCompactUsd(1_500_000)).toBe('$1.5M')
+    expect(f.fmtCompactUsd(2_400_000_000)).toBe('$2.4B')
+    expect(f.fmtCompactUsd(1_100_000_000_000)).toBe('$1.1T')
+    expect(f.fmtCompactUsd(45.678)).toBe('$45.68')
+    expect(f.fmtCompactUsd(null)).toBe('—')
+  })
+})
+
+describe('version compare', () => {
+  it('compares dotted versions', async () => {
+    const v = await import('../src/shared/version')
+    expect(v.isNewerVersion('0.2.0', '0.1.0')).toBe(true)
+    expect(v.isNewerVersion('0.1.0', '0.1.0')).toBe(false)
+    expect(v.isNewerVersion('0.1.0', '0.1.1')).toBe(false)
+    expect(v.isNewerVersion('v1.10.0', '1.9.9')).toBe(true)
+    expect(v.compareVersions('1.2.3', '1.2.3')).toBe(0)
+    expect(v.compareVersions('1.2.4', '1.2.3')).toBe(1)
+    expect(v.compareVersions('1.2.3', '1.2.4')).toBe(-1)
+  })
+})
+
+describe('monthly compound goal tracker', () => {
+  type Row = import('../src/shared/types').DayHistoryRow
+  const row = (date: string, startEquity: number, pnlNet: number, goalValue = 6): Row => ({
+    date,
+    startEquity,
+    equity: startEquity + pnlNet,
+    pnlNet,
+    pnlPct: (pnlNet / startEquity) * 100,
+    goalUsdc: (startEquity * goalValue) / 100,
+    status: 'missed',
+    goalType: 'pct',
+    goalValue,
+    trades: 0
+  })
+
+  it('overperformance on prior days compensates missed days and keeps the monthly path on track', async () => {
+    const g = await import('../src/shared/goal')
+    // calendar month Dec 2026 (31 days), tracked from Dec 1, today is day 3 (2 completed days)
+    const rows: Row[] = [
+      row('2026-12-01', 100, 50), // over (+50 vs goal 10)
+      row('2026-12-02', 150, -24) // missed (-33 vs goal 15)
+    ]
+    const today: Row = { ...row('2026-12-03', 126, 0), equity: 126 }
+    const p = g.computeMonthlyProgress([...rows, today], { goalType: 'pct', goalValue: 10 }, '2026-12-03')!
+    expect(p.monthKey).toBe('2026-12')
+    expect(p.cycleStart).toBe('2026-12-01')
+    expect(p.cycleEnd).toBe('2026-12-31')
+    expect(p.daysInMonth).toBe(31)
+    expect(p.dayOfMonth).toBe(3)
+    expect(p.trackedStart).toBe('2026-12-01')
+    expect(p.trackedDaysTotal).toBe(31)
+    expect(p.completedDays).toBe(2)
+    expect(p.remainingDays).toBe(29) // Dec 3..31 inclusive
+    expect(p.baseline).toBe(100)
+    expect(p.dailyRatePct).toBeCloseTo(10, 8)
+    expect(p.paceEquity).toBeCloseTo(100 * Math.pow(1.1, 2), 6) // 121
+    expect(p.actualEquity).toBe(126)
+    expect(p.surplusUsdc).toBeCloseTo(5, 6)
+    expect(p.onTrack).toBe(true)
+    expect(p.targetEquity).toBeCloseTo(100 * Math.pow(1.1, 31), 6) // month end
+    expect(p.overperformanceUsdc).toBeCloseTo(40, 6)
+    expect(p.missedUsdc).toBeCloseTo(-39, 6) // pnl -24 - goal 15
+    expect(p.netVsDailyGoalsUsdc).toBeCloseTo(1, 6)
+    expect(p.daysOver).toBe(1)
+    expect(p.daysMissed).toBe(1)
+    expect(p.requiredDailyPct).toBeLessThan(10)
+    // live today row
+    const pToday = g.computeMonthlyProgress([...rows, { ...row('2026-12-03', 126, 12.6), equity: 138.6 }], { goalType: 'pct', goalValue: 10 }, '2026-12-03')!
+    expect(pToday.actualEquity).toBeCloseTo(138.6, 6)
+    expect(pToday.surplusUsdc).toBeCloseTo(17.6, 6)
+    // missed days without overperformance -> behind pace
+    const behind = g.computeMonthlyProgress([row('2026-12-01', 100, -10), row('2026-12-02', 90, 0)], { goalType: 'pct', goalValue: 10 }, '2026-12-02')!
+    expect(behind.onTrack).toBe(false)
+    expect(behind.surplusUsdc).toBeLessThan(0)
+    expect(behind.requiredDailyPct).toBeGreaterThan(10)
+  })
+
+  it('aligns to calendar months and only compounds tracked days when history starts mid-month', async () => {
+    const g = await import('../src/shared/goal')
+    const rows: Row[] = [row('2026-12-15', 100, 0)]
+    const p = g.computeMonthlyProgress(rows, { goalType: 'pct', goalValue: 10 }, '2026-12-29')!
+    expect(p.cycleStart).toBe('2026-12-01')
+    expect(p.cycleEnd).toBe('2026-12-31')
+    expect(p.dayOfMonth).toBe(29)
+    expect(p.trackedStart).toBe('2026-12-15')
+    expect(p.trackedDaysTotal).toBe(17) // Dec 15..31 inclusive
+    expect(p.completedDays).toBe(14) // Dec 15..28 completed
+    expect(p.remainingDays).toBe(3) // Dec 29..31 inclusive
+    expect(p.paceEquity).toBeCloseTo(100 * Math.pow(1.1, 14), 6)
+    expect(p.targetEquity).toBeCloseTo(100 * Math.pow(1.1, 17), 6)
+  })
+
+  it('rolls over to a new calendar month and handles fixed USDC goals', async () => {
+    const g = await import('../src/shared/goal')
+    const rows: Row[] = [
+      row('2026-12-31', 300, 0), // prior month ignored for January cycle
+      row('2027-01-01', 300, 0)
+    ]
+    const p = g.computeMonthlyProgress(rows, { goalType: 'amount', goalValue: 12 }, '2027-01-01')!
+    expect(p.monthKey).toBe('2027-01')
+    expect(p.cycleStart).toBe('2027-01-01')
+    expect(p.cycleEnd).toBe('2027-01-31')
+    expect(p.dayOfMonth).toBe(1)
+    expect(p.trackedStart).toBe('2027-01-01')
+    expect(p.trackedDaysTotal).toBe(31)
+    expect(p.completedDays).toBe(0)
+    expect(p.remainingDays).toBe(31)
+    expect(p.baseline).toBe(300)
+    expect(p.dailyRatePct).toBeCloseTo(4, 8) // 12 / 300
+    expect(p.targetEquity).toBeCloseTo(300 * Math.pow(1.04, 31), 6)
+    expect(p.onTrack).toBe(true)
+  })
+})
+
+describe('day display status', () => {
+  it('shows today as pending while its goal is still open, but keeps past misses red', () => {
+    expect(dayDisplayStatus('2026-12-29', 'missed', '2026-12-29')).toBe('pending')
+    expect(dayDisplayStatus('2026-12-29', 'hit', '2026-12-29')).toBe('hit')
+    expect(dayDisplayStatus('2026-12-29', 'over', '2026-12-29')).toBe('over')
+    expect(dayDisplayStatus('2026-12-28', 'missed', '2026-12-29')).toBe('missed')
+    expect(dayDisplayStatus('2026-12-29', 'missed', '2026-12-30')).toBe('missed')
+  })
+})

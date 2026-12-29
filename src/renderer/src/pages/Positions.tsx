@@ -1,0 +1,190 @@
+import React, { useState } from 'react'
+import { ShieldAlert, TrendingUp, TrendingDown, X } from 'lucide-react'
+import type { DashboardState } from '../../../shared/types'
+import { Badge, Card, EmptyState, Progress, fmtNum, fmtPct, fmtToken, fmtUsd, timeAgo } from '../ui'
+
+export default function Positions({ state, refresh }: { state: DashboardState; refresh: () => Promise<void> }) {
+  const [busy, setBusy] = useState<string | null>(null)
+  const [msg, setMsg] = useState<string | null>(null)
+  const totalEquity =
+    state.day?.equity ??
+    state.positions.reduce((s, p) => s + p.marketValue, 0) + state.usdc.available + state.usdc.hold
+
+  async function closePosition(product: string) {
+    if (!window.confirm(`Close ${product}? This cancels its protective orders and market-sells the position (or routes it to Approvals depending on your policy).`)) return
+    setBusy(product)
+    setMsg(null)
+    try {
+      const res = await window.api.positions.close(product)
+      setMsg(res.result.message)
+      await refresh()
+    } catch (e: any) {
+      setMsg(e?.message || String(e))
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  return (
+    <div className="space-y-4">
+      {msg ? <div className="rounded-xl border border-sky-400/20 bg-sky-500/10 px-3 py-2 text-xs text-sky-200">{msg}</div> : null}
+
+      {state.positions.length === 0 ? (
+        <EmptyState title="No open positions" sub="When the bot enters a trade (after your approval), it will appear here with its stop, take-profit and trailing state." />
+      ) : (
+        <>
+          <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
+            <span>
+              {state.positions.length} open position{state.positions.length === 1 ? '' : 's'} · portfolio share uses total equity{' '}
+              <span className="tabular-nums text-slate-400">{fmtUsd(totalEquity)}</span>
+            </span>
+            <span>compact grid</span>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+            {state.positions.map((p) => {
+              const up = (p.unrealized ?? 0) >= 0
+              const sharePct = totalEquity > 0 ? (p.marketValue / totalEquity) * 100 : 0
+              return (
+                <Card key={p.product} className="relative flex flex-col p-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className="truncate text-sm font-semibold tracking-tight text-white">{p.product}</span>
+                        <Badge tone="slate" className="px-1.5 py-0 text-[9px]">
+                          {p.base}
+                        </Badge>
+                      </div>
+                      <div className="truncate text-[10px] tabular-nums text-slate-500">
+                        Qty {fmtToken(p.qty)} · avail {fmtToken(p.available)}
+                      </div>
+                    </div>
+                    <button
+                      title={busy === p.product ? 'Closing…' : `Close ${p.product}`}
+                      disabled={busy === p.product || state.settings.killSwitch}
+                      onClick={() => closePosition(p.product)}
+                      className="rounded-md border border-rose-400/20 bg-rose-500/10 p-1 text-rose-300 transition hover:bg-rose-500/20 disabled:opacity-30"
+                    >
+                      <X size={12} />
+                    </button>
+                  </div>
+
+                  <div className="mt-2 flex items-end justify-between gap-2">
+                    <div>
+                      <div className="text-[9px] uppercase tracking-widest text-slate-500">Market value</div>
+                      <div className="text-base font-semibold leading-tight tabular-nums text-slate-100">{fmtUsd(p.marketValue)}</div>
+                    </div>
+                    <div className="text-right">
+                      <div className={'flex items-center justify-end gap-0.5 text-xs font-semibold tabular-nums ' + (up ? 'text-emerald-400' : 'text-rose-400')}>
+                        {up ? <TrendingUp size={12} /> : <TrendingDown size={12} />}
+                        {p.unrealized == null ? '—' : (up ? '+' : '') + fmtUsd(p.unrealized)}
+                      </div>
+                      <div className="text-[10px] tabular-nums text-slate-400">{p.unrealizedPct == null ? '' : fmtPct(p.unrealizedPct)}</div>
+                    </div>
+                  </div>
+
+                  <div className="mt-1.5">
+                    <div className="flex items-center justify-between text-[10px]">
+                      <span className="text-slate-500">Portfolio share</span>
+                      <span className="tabular-nums font-medium text-slate-200">{sharePct.toFixed(1)}%</span>
+                    </div>
+                    <div className="mt-1">
+                      <Progress value={sharePct} tone={sharePct >= 50 ? 'gold' : 'blue'} />
+                    </div>
+                  </div>
+
+                  <div className="mt-1.5 flex items-center justify-between gap-2 text-[10px] text-slate-500">
+                    <span className="truncate">
+                      Avg <span className="tabular-nums text-slate-300">{p.avgEntry == null ? '—' : fmtNum(p.avgEntry)}</span> · Mark{' '}
+                      <span className="tabular-nums text-slate-300">{p.mark == null ? '—' : fmtNum(p.mark)}</span>
+                    </span>
+                    {p.trailing ? (
+                      <span className="shrink-0">
+                        HWM <span className="tabular-nums text-slate-400">{fmtNum(p.trailing.hwm)}</span>
+                        {p.trailing.trailPct ? ` · ${(p.trailing.trailPct * 100).toFixed(1)}%` : ''}
+                      </span>
+                    ) : null}
+                  </div>
+
+                  <div className="mt-2 flex flex-wrap items-center gap-1">
+                    {p.stopPrice != null ? (
+                      <Badge tone="red" className="px-1.5 py-0 text-[10px]">
+                        Stop {fmtNum(p.stopPrice)}
+                      </Badge>
+                    ) : (
+                      <Badge tone="slate" className="px-1.5 py-0 text-[10px]">
+                        No stop
+                      </Badge>
+                    )}
+                    {p.stopLimit != null ? (
+                      <Badge tone="amber" className="px-1.5 py-0 text-[10px]">
+                        Limit {fmtNum(p.stopLimit)}
+                      </Badge>
+                    ) : null}
+                    {p.tpPrice != null ? (
+                      <Badge tone="green" className="px-1.5 py-0 text-[10px]">
+                        TP {fmtNum(p.tpPrice)}
+                      </Badge>
+                    ) : (
+                      <Badge tone="slate" className="px-1.5 py-0 text-[10px]">
+                        No TP
+                      </Badge>
+                    )}
+                    {p.trailing?.lastMoveAt ? (
+                      <span className="ml-auto text-[9px] text-slate-500">moved {timeAgo(new Date(p.trailing.lastMoveAt).toISOString())}</span>
+                    ) : null}
+                  </div>
+                </Card>
+              )
+            })}
+          </div>
+        </>
+      )}
+
+      <Card className="p-4">
+        <div className="mb-3 flex items-center justify-between">
+          <div className="flex items-center gap-2 text-sm font-medium text-slate-200">
+            <ShieldAlert size={15} className="text-amber-400" /> Open orders
+          </div>
+          <span className="text-[11px] text-slate-500">{state.orders.length} resting</span>
+        </div>
+        {state.orders.length === 0 ? (
+          <div className="py-4 text-center text-xs text-slate-500">No open orders.</div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="text-slate-500">
+                <tr>
+                  <th className="pb-2 pr-3 font-medium">Product</th>
+                  <th className="pb-2 pr-3 font-medium">Side</th>
+                  <th className="pb-2 pr-3 font-medium">Type</th>
+                  <th className="pb-2 pr-3 text-right font-medium">Size</th>
+                  <th className="pb-2 pr-3 text-right font-medium">Price</th>
+                  <th className="pb-2 pr-3 text-right font-medium">Stop trigger</th>
+                  <th className="pb-2 font-medium">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/[0.05]">
+                {state.orders.map((o) => (
+                  <tr key={o.orderId}>
+                    <td className="py-2 pr-3 font-medium text-slate-200">{o.productId}</td>
+                    <td className="py-2 pr-3">
+                      <Badge tone={o.side === 'BUY' ? 'blue' : 'red'}>{o.side}</Badge>
+                    </td>
+                    <td className="py-2 pr-3 text-slate-400">{o.type}</td>
+                    <td className="py-2 pr-3 text-right tabular-nums text-slate-300">{fmtToken(o.baseSize)}</td>
+                    <td className="py-2 pr-3 text-right tabular-nums text-slate-300">{o.limitPrice != null ? fmtNum(o.limitPrice) : '—'}</td>
+                    <td className="py-2 pr-3 text-right tabular-nums text-slate-300">{o.stopPrice != null ? fmtNum(o.stopPrice) : '—'}</td>
+                    <td className="py-2 text-slate-400">
+                      {o.status}
+                      {o.postOnly ? <span className="ml-1 text-[10px] text-slate-500">maker</span> : null}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+    </div>
+  )
+}

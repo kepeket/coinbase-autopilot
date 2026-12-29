@@ -1,0 +1,86 @@
+@import "tailwindcss";
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background-color: #070b13;
+  background-image:
+    radial-gradient(1100px 700px at 15% -10%, rgba(52, 211, 153, 0.1), transparent 60%),
+    radial-gradient(900px 600px at 100% 0%, rgba(59, 130, 246, 0.1), transparent 55%);
+  background-attachment: fixed;
+  color: #e2e8f0;
+  font-family: ui-sans-serif, system-ui, -apple-system, "SF Pro Display", "Inter", sans-serif;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+input,
+textarea,
+select {
+  user-select: text;
+}
+
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+*::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.22);
+  border-radius: 999px;
+}
+*::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.35);
+}
+
+.drag-region {
+  -webkit-app-region: drag;
+}
+.no-drag {
+  -webkit-app-region: no-drag;
+}
+
+.glow-green {
+  box-shadow: 0 0 30px rgba(52, 211, 153, 0.16);
+}
+
+@keyframes pulse-soft {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
+}
+.pulse-soft {
+  animation: pulse-soft 1.8s ease-in-out infinite;
+}
+
+/* Today's daily-result tile while its goal is still open: cool striped "in progress" texture. */
+.day-pending {
+  border-style: dashed;
+  border-color: rgba(56, 189, 248, 0.4);
+  color: rgb(186 230 253);
+  background-color: rgba(14, 165, 233, 0.08);
+  background-image: repeating-linear-gradient(
+    135deg,
+    rgba(56, 189, 248, 0.24) 0px,
+    rgba(56, 189, 248, 0.24) 3px,
+    rgba(56, 189, 248, 0.05) 3px,
+    rgba(56, 189, 248, 0.05) 7px
+  );
+}
+
+.day-pending-swatch {
+  background-color: rgba(14, 165, 233, 0.1);
+  background-image: repeating-linear-gradient(
+    135deg,
+    rgba(56, 189, 248, 0.7) 0px,
+    rgba(56, 189, 248, 0.7) 2px,
+    rgba(56, 189, 248, 0.15) 2px,
+    rgba(56, 189, 248, 0.15) 4px
+  );
+}

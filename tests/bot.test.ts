@@ -1,0 +1,662 @@
+import { describe, expect, it } from 'vitest'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { Adapter } from '../src/main/coinbase/adapter'
+import { Db } from '../src/main/db'
+import { Bot } from '../src/main/bot'
+import type { Candle } from '../src/shared/indicators'
+import type { ProductInfo } from '../src/shared/types'
+
+function genCandles(n: number, granSec: number, endOffsetSec = 0): Candle[] {
+  const out: Candle[] = []
+  const now = Math.floor(Date.now() / 1000) - endOffsetSec
+  let prev = 1
+  for (let i = 0; i < n; i++) {
+    const chg = i % 5 === 4 ? -0.002 : 0.0015
+    const close = prev * (1 + chg)
+    out.push({
+      start: now - (n - i) * granSec,
+      open: prev,
+      high: Math.max(prev, close) * 1.012,
+      low: Math.min(prev, close) * 0.988,
+      close,
+      volume: 1000
+    })
+    prev = close
+  }
+  return out
+}
+
+const PRODUCT: ProductInfo = {
+  product_id: 'TEST-USDC',
+  price: '1.085',
+  price_percentage_change_24h: '10.5',
+  volume_24h: '5000000',
+  price_increment: '0.0001',
+  base_increment: '1',
+  base_min_size: '1',
+  quote_min_size: '1',
+  status: 'online',
+  product_type: 'SPOT',
+  quote_currency_id: 'USDC',
+  base_currency_id: 'TEST'
+}
+
+class FakeAdapter implements Adapter {
+  bid = 1.085
+  ask = 1.086
+  paper = true
+  createCalls = 0
+  cancelCalls = 0
+  accounts: any[] = [{ currency: 'USDC', available_balance: { value: '1000' }, hold: { value: '0' } }]
+  openOrdersList: any[] = []
+  fillsList: any[] = []
+  fillsRangeList: any[] = []
+  async authStatus() {
+    return { auth: 'oauth', state: 'active', granted_scope: 'test' }
+  }
+  async balances() {
+    return { accounts: this.accounts }
+  }
+  async fees() {
+    return { maker: 0.0025, taker: 0.005, tier: 'Intro' }
+  }
+  async products() {
+    return [{ ...PRODUCT, price: String(this.bid), volume_24h: String(5_000_000 / this.bid) }]
+  }
+  async product() {
+    return PRODUCT
+  }
+  async bestBidAsk(_product?: string) {
+    return { bid: this.bid, ask: this.ask, mid: (this.bid + this.ask) / 2 }
+  }
+  async candles(_product: string, granularity: string) {
+    const granSec = granularity === '1d' ? 86400 : granularity === '4h' ? 14400 : 3600
+    return genCandles(260, granSec)
+  }
+  async openOrders() {
+    return this.openOrdersList
+  }
+  async orders() {
+    return []
+  }
+  async order() {
+    return {}
+  }
+  async fills() {
+    return this.fillsList
+  }
+  async fillsRange() {
+    return this.fillsRangeList
+  }
+  async preview(): Promise<Record<string, any>> {
+    return { order_total: '1' }
+  }
+  async create(): Promise<{ [k: string]: any; order_id?: string }> {
+    this.createCalls++
+    throw new Error('live create must not be called in paper/dry-run tests')
+  }
+  async cancel(): Promise<any> {
+    this.cancelCalls++
+    throw new Error('cancel must not be called in paper/dry-run tests')
+  }
+  async openLoginTerminal() {}
+  async importKeyFile() {}
+}
+
+function makeBot() {
+  const dir = mkdtempSync(join(tmpdir(), 'trader-bot-'))
+  const db = new Db(join(dir, 'bot.db'))
+  const adapter = new FakeAdapter()
+  const lastClose = genCandles(260, 3600).slice(-1)[0].close
+  adapter.bid = Number(lastClose.toFixed(4))
+  adapter.ask = Number((adapter.bid * 1.0009).toFixed(4))
+  const bot = new Bot(db, adapter, () => {})
+  bot.updateSettings({
+    mode: 'paper',
+    policy: {
+      ...bot.settings.policy,
+      caps: { ...bot.settings.policy.caps, minRiskReward: 1.0, minScore: 60, maxPositions: 2, trailPct: 0.08, trailMinStepPct: 0.001, trailThrottleSec: 0 }
+    }
+  })
+  return { db, adapter, bot, lastClose }
+}
+
+describe('bot end-to-end (paper mode, fake adapter)', () => {
+  it('scans, requests approval, enters, ratchets the stop on strength and respects kill switch', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'trader-bot-'))
+    const db = new Db(join(dir, 'bot.db'))
+    const adapter = new FakeAdapter()
+    const lastClose = genCandles(260, 3600).slice(-1)[0].close
+    adapter.bid = Number(lastClose.toFixed(4))
+    adapter.ask = Number((adapter.bid * 1.0009).toFixed(4))
+    const bot = new Bot(db, adapter, () => {})
+    // relax min R:R for the synthetic data
+    bot.updateSettings({
+      mode: 'paper',
+      policy: {
+        ...bot.settings.policy,
+        caps: { ...bot.settings.policy.caps, minRiskReward: 1.0, minScore: 60, maxPositions: 2, trailPct: 0.08, trailMinStepPct: 0.001, trailThrottleSec: 0 }
+      }
+    })
+
+    await bot.reconcile()
+    expect(bot.snapshot.connected).toBe(true)
+    expect(bot.snapshot.paper).toBe(true)
+    expect(bot.snapshot.usdc.available).toBeCloseTo(1000, 2)
+
+    // cycle 1: scan + approval request
+    await bot.runCycle()
+    expect(bot.candidates.length).toBeGreaterThan(0)
+    const cand = bot.candidates[0]
+    expect(cand.product).toBe('TEST-USDC')
+    expect(cand.score).toBeGreaterThanOrEqual(60)
+    expect(cand.proposal.takeProfit).toBeGreaterThan(cand.proposal.entry)
+    expect(cand.proposal.stop).toBeLessThan(cand.proposal.entry)
+
+    const state1 = bot.getState()
+    const pending = state1.approvals.filter((a) => a.status === 'pending')
+    expect(pending.length).toBe(1)
+    expect(pending[0].intent.kind).toBe('entry.new')
+    expect(pending[0].intent.product).toBe('TEST-USDC')
+
+    // second cycle should not duplicate the pending approval
+    await bot.runCycle()
+    expect(bot.getState().approvals.filter((a) => a.status === 'pending')).toHaveLength(1)
+
+    // approve -> paper buy fills
+    const decided = await bot.decideApproval(pending[0].id, 'approve')
+    expect(decided.ok).toBe(true)
+    const state2 = bot.getState()
+    expect(state2.positions).toHaveLength(1)
+    const pos = state2.positions[0]
+    expect(pos.product).toBe('TEST-USDC')
+    expect(pos.qty).toBeGreaterThan(0)
+    expect(pos.stopPrice).toBeCloseTo(cand.proposal.stop, 4)
+    expect(pos.tpPrice).toBeCloseTo(cand.proposal.takeProfit, 4)
+    // equity curve snapshots must be TOTAL equity (cash + positions), not cash only
+    const curve2 = state2.equityCurve
+    expect(curve2.length).toBeGreaterThan(0)
+    expect(curve2[curve2.length - 1].equity).toBeCloseTo(state2.day!.equity, 1)
+    expect(curve2[curve2.length - 1].equity).toBeGreaterThan(900)
+
+    // price rallies ~5.6% (below the ~6.5% take-profit) -> trailing stop ratchets automatically (paper)
+    adapter.bid = Number((lastClose * 1.056).toFixed(4))
+    adapter.ask = Number((adapter.bid * 1.0009).toFixed(4))
+    bot.invalidateQuotes()
+    await bot.runCycle()
+    const state3 = bot.getState()
+    const posAfter = state3.positions[0]
+    expect(posAfter.stopPrice!).toBeGreaterThan(pos.stopPrice!)
+    expect(posAfter.trailing?.hwm).toBeGreaterThanOrEqual(adapter.bid - 1e-9)
+    expect(state3.decisions.some((d) => d.kind === 'intent.executed' && String(d.summary).includes('Raise TEST-USDC stop'))).toBe(true)
+
+    // kill switch blocks further actions (price still below TP so the position remains open)
+    bot.updateSettings({ killSwitch: true })
+    adapter.bid = Number((lastClose * 1.06).toFixed(4)) // would otherwise ratchet again
+    adapter.ask = Number((adapter.bid * 1.0009).toFixed(4))
+    bot.invalidateQuotes()
+    await bot.runCycle()
+    const state4 = bot.getState()
+    expect(state4.positions).toHaveLength(1)
+    expect(state4.positions[0].stopPrice).toBe(state3.positions[0].stopPrice)
+    expect(state4.bot.killSwitch).toBe(true)
+
+    db.close()
+  }, 30000)
+})
+
+describe('approval single-flight', () => {
+  it('executes an approval only once when two decide calls race (desktop + phone)', async () => {
+    const { db, bot } = makeBot()
+    await bot.reconcile()
+    await bot.runCycle()
+    const pending = bot.getState().approvals.filter((a) => a.status === 'pending')
+    expect(pending).toHaveLength(1)
+
+    const [first, second] = await Promise.all([
+      bot.decideApproval(pending[0].id, 'approve'),
+      bot.decideApproval(pending[0].id, 'approve')
+    ])
+    expect([first, second].filter((r) => r.ok)).toHaveLength(1)
+    expect([first, second].some((r) => !r.ok && /already being processed/.test(r.message))).toBe(true)
+    expect(bot.getState().positions).toHaveLength(1)
+    db.close()
+  }, 30000)
+})
+
+describe('post-loss cooldown', () => {
+  it('paper stop-loss starts cooldown, blocks new entries, then resumes the same day after cooldown (breaker included)', async () => {
+    const { db, adapter, bot, lastClose } = makeBot()
+    bot.updateSettings({
+      mode: 'paper',
+      policy: {
+        ...bot.settings.policy,
+        caps: {
+          ...bot.settings.policy.caps,
+          minRiskReward: 1.0,
+          minScore: 50,
+          maxPositions: 2,
+          trailPct: 0.08,
+          trailMinStepPct: 0.001,
+          trailThrottleSec: 0,
+          dailyLossPct: 0.5,
+          cooldownMinutes: 60
+        }
+      }
+    })
+    await bot.reconcile()
+    await bot.runCycle()
+    const pending = bot.getState().approvals.filter((a) => a.status === 'pending')
+    expect(pending).toHaveLength(1)
+    const decided = await bot.decideApproval(pending[0].id, 'approve')
+    expect(decided.ok).toBe(true)
+    const st1 = bot.getState()
+    expect(st1.positions).toHaveLength(1)
+    const stop = st1.positions[0].stopPrice!
+    expect(stop).toBeGreaterThan(0)
+
+    // Price falls through the paper stop → losing exit → cooldown starts (outside a control cycle).
+    adapter.bid = Number((stop * 0.95).toFixed(4))
+    adapter.ask = Number((adapter.bid * 1.0009).toFixed(4))
+    bot.invalidateQuotes()
+    await bot.reconcile()
+    const st2 = bot.getState()
+    expect(st2.positions).toHaveLength(0)
+    expect(st2.cooldown.active).toBe(true)
+    expect(st2.cooldown.minutesRemaining).toBeGreaterThan(50)
+    expect(st2.cooldown.reason).toBe('paper stop-loss')
+    expect(st2.decisions.some((d) => d.kind === 'cooldown.start' && /paper stop-loss/.test(d.summary))).toBe(true)
+
+    // While cooling down, no new entry approval is created (even though the day loss breaker also triggers).
+    await bot.runCycle()
+    const stBlocked = bot.getState()
+    expect(stBlocked.approvals.filter((a) => a.status === 'pending')).toHaveLength(0)
+    expect(stBlocked.cooldown.active).toBe(true)
+    expect(stBlocked.day?.breakerTriggered).toBe(true)
+    expect(stBlocked.decisions.some((d) => d.kind === 'cooldown.active')).toBe(true)
+
+    // Timer elapses → automatic resume on the same UTC day (no day-long halt).
+    const bs = db.kvGet<any>('bot_state') || {}
+    bs.cooldownUntil = Date.now() - 1000
+    db.kvSet('bot_state', bs)
+    // price recovers to a setup-friendly level so the scanner proposes a candidate again
+    adapter.bid = Number(lastClose.toFixed(4))
+    adapter.ask = Number((adapter.bid * 1.0009).toFixed(4))
+    bot.invalidateQuotes()
+    await bot.runCycle()
+    const st3 = bot.getState()
+    expect(st3.cooldown.active).toBe(false)
+    expect(st3.decisions.some((d) => d.kind === 'cooldown.end')).toBe(true)
+    expect(st3.day?.breakerTriggered).toBe(true)
+    expect(st3.day?.date).toBe(new Date().toISOString().slice(0, 10))
+    expect(st3.approvals.filter((a) => a.status === 'pending')).toHaveLength(1)
+    db.close()
+  }, 30000)
+
+  it('live stop-loss fill starts production cooldown, take-profit fill does not', async () => {
+    // Stop-limit fill → loss cooldown
+    const a = makeBot()
+    a.adapter.accounts = [{ currency: 'USDC', available_balance: { value: '100' }, hold: { value: '0' } }]
+    a.adapter.openOrdersList = [
+      {
+        order_id: 'stop-1',
+        product_id: 'TEST-USDC',
+        side: 'SELL',
+        order_type: 'STOP_LIMIT',
+        status: 'OPEN',
+        order_configuration: {
+          stop_limit_stop_limit_gtc: { base_size: '10', limit_price: '1.0', stop_price: '1.05', stop_direction: 'STOP_DIRECTION_STOP_DOWN' }
+        }
+      }
+    ]
+    a.adapter.fillsList = [
+      {
+        trade_id: 'fill-stop',
+        order_id: 'stop-1',
+        product_id: 'TEST-USDC',
+        side: 'SELL',
+        price: '1.0',
+        size: '10',
+        commission: '0.05',
+        trade_time: new Date().toISOString(),
+        liquidity_indicator: 'TAKER'
+      }
+    ]
+    a.bot.updateSettings({ mode: 'dryrun' })
+    await a.bot.reconcile()
+    const st = a.bot.getState()
+    expect(st.cooldown.active).toBe(true)
+    expect(st.cooldown.reason).toBe('stop-loss fill')
+    expect(st.cooldown.product).toBe('TEST-USDC')
+    expect(st.decisions.some((d) => d.kind === 'cooldown.start' && d.scope === 'production')).toBe(true)
+    a.db.close()
+
+    // Take-profit bracket fill (at its limit price) → no cooldown
+    const b = makeBot()
+    b.adapter.accounts = [{ currency: 'USDC', available_balance: { value: '100' }, hold: { value: '0' } }]
+    b.adapter.openOrdersList = [
+      {
+        order_id: 'tp-1',
+        product_id: 'TEST-USDC',
+        side: 'SELL',
+        order_type: 'TAKE_PROFIT_STOP_LOSS',
+        status: 'OPEN',
+        order_configuration: {
+          trigger_bracket_gtc: { base_size: '10', limit_price: '1.2', stop_trigger_price: '1.0' }
+        }
+      }
+    ]
+    b.adapter.fillsList = [
+      {
+        trade_id: 'fill-tp',
+        order_id: 'tp-1',
+        product_id: 'TEST-USDC',
+        side: 'SELL',
+        price: '1.2',
+        size: '10',
+        commission: '0.03',
+        trade_time: new Date().toISOString(),
+        liquidity_indicator: 'MAKER'
+      }
+    ]
+    b.bot.updateSettings({ mode: 'dryrun' })
+    await b.bot.reconcile()
+    const stb = b.bot.getState()
+    expect(stb.cooldown.active).toBe(false)
+    expect(stb.decisions.some((d) => d.kind === 'cooldown.start')).toBe(false)
+    b.db.close()
+  }, 30000)
+
+  it('cooldownMinutes = 0 disables the cooldown after a loss', async () => {
+    const { db, adapter, bot } = makeBot()
+    bot.updateSettings({ mode: 'paper', policy: { ...bot.settings.policy, caps: { ...bot.settings.policy.caps, cooldownMinutes: 0 } } })
+    await bot.reconcile()
+    await bot.runCycle()
+    const pending = bot.getState().approvals.filter((a) => a.status === 'pending')
+    expect(pending).toHaveLength(1)
+    await bot.decideApproval(pending[0].id, 'approve')
+    const stop = bot.getState().positions[0].stopPrice!
+    adapter.bid = Number((stop * 0.95).toFixed(4))
+    adapter.ask = Number((adapter.bid * 1.0009).toFixed(4))
+    bot.invalidateQuotes()
+    await bot.reconcile()
+    const st = bot.getState()
+    expect(st.positions).toHaveLength(0)
+    expect(st.cooldown.active).toBe(false)
+    expect(st.decisions.some((d) => d.kind === 'cooldown.start')).toBe(false)
+    db.close()
+  }, 30000)
+})
+
+describe('dry-run mode and paper resync', () => {
+  it('dry-run pulls production data, queues approvals but executes no action', async () => {
+    const { db, adapter, bot, lastClose } = makeBot()
+    adapter.accounts = [
+      { currency: 'USDC', available_balance: { value: '500' }, hold: { value: '0' } },
+      { currency: 'TEST', available_balance: { value: '0' }, hold: { value: '0' } }
+    ]
+    bot.updateSettings({ mode: 'dryrun' })
+    await bot.reconcile()
+    expect(bot.snapshot.connected).toBe(true)
+    expect(bot.snapshot.paper).toBe(false)
+    expect(bot.snapshot.dryRun).toBe(true)
+    expect(bot.snapshot.usdc.available).toBeCloseTo(500, 2)
+
+    await bot.runCycle()
+    expect(bot.candidates.length).toBeGreaterThan(0)
+    const pending = bot.getState().approvals.filter((a) => a.status === 'pending')
+    expect(pending).toHaveLength(1)
+    expect(pending[0].intent.kind).toBe('entry.new')
+    expect(pending[0].intent.meta?.dryRun).toBe(true)
+
+    const res = await bot.decideApproval(pending[0].id, 'approve')
+    expect(res.ok).toBe(true)
+    expect(res.message).toMatch(/dry-run/i)
+    expect(adapter.createCalls).toBe(0)
+    expect(adapter.cancelCalls).toBe(0)
+    const st = bot.getState()
+    expect(st.approvals.find((a) => a.id === pending[0].id)?.status).toBe('approved')
+    expect(st.positions).toHaveLength(0)
+    expect(st.decisions.some((d) => d.kind === 'approval.approved' && String(d.summary).includes('DRY-RUN'))).toBe(true)
+    // day baseline should not have been reset by the dry-run approval (same production equity)
+    expect(st.day?.startEquity).toBeGreaterThan(490)
+    expect(lastClose).toBeGreaterThan(1)
+    db.close()
+  }, 30000)
+
+  it('dry-run logs would-execute intents for auto actions without executing them', async () => {
+    const { db, adapter, bot } = makeBot()
+    bot.updateSettings({
+      mode: 'dryrun',
+      policy: {
+        ...bot.settings.policy,
+        matrix: { ...bot.settings.policy.matrix, 'entry.new': 'auto' }
+      }
+    })
+    await bot.runCycle()
+    expect(adapter.createCalls).toBe(0)
+    expect(adapter.cancelCalls).toBe(0)
+    const st = bot.getState()
+    expect(st.positions).toHaveLength(0)
+    expect(st.decisions.some((d) => d.kind === 'dryrun.intent' && String(d.summary).includes('DRY-RUN would execute'))).toBe(true)
+    db.close()
+  }, 30000)
+
+  it('values holdings the CLI does not list (e.g. ICNT) via REST candle fallback so equity scope matches the portfolio', async () => {
+    const { db, adapter, bot, lastClose } = makeBot()
+    const origBestBidAsk = adapter.bestBidAsk.bind(adapter)
+    adapter.bestBidAsk = async (product: string) => {
+      if (product === 'ICNT-USDC') throw new Error('the requested product or currency is not supported for trading on this domain')
+      return origBestBidAsk(product)
+    }
+    adapter.accounts = [
+      { currency: 'USDC', available_balance: { value: '100' }, hold: { value: '0' }, type: 'ACCOUNT_TYPE_CRYPTO' },
+      { currency: 'ICNT', available_balance: { value: '10' }, hold: { value: '0' }, type: 'ACCOUNT_TYPE_CRYPTO' }
+    ]
+    bot.updateSettings({ mode: 'dryrun' })
+    await bot.reconcile()
+    const st = bot.getState()
+    const icnt = st.positions.find((p) => p.product === 'ICNT-USDC')
+    expect(icnt).toBeTruthy()
+    expect(icnt!.qty).toBeCloseTo(10, 8)
+    expect(icnt!.mark!).toBeCloseTo(lastClose, 4)
+    // total equity = USDC 100 + 10 ICNT priced via REST fallback
+    expect(st.day!.equity).toBeGreaterThan(100 + 10 * (lastClose - 0.01))
+    expect(st.day!.equity).toBeLessThan(100 + 10 * (lastClose + 0.01))
+    db.close()
+  }, 30000)
+
+  it('switch dryrun -> live keeps the same production day baseline', async () => {
+    const { db, adapter, bot } = makeBot()
+    bot.updateSettings({ mode: 'dryrun' })
+    await bot.reconcile()
+    const startDry = bot.dayState!.startEquity
+    bot.updateSettings({ mode: 'live' })
+    await bot.reconcile()
+    expect(bot.dayState!.startEquity).toBeCloseTo(startDry, 4)
+    expect(adapter.createCalls).toBe(0)
+    db.close()
+  })
+
+  it('paper resync mirrors production USDC + positions (with stops/TPs) and resets the paper baseline', async () => {
+    const { db, adapter, bot } = makeBot()
+    adapter.accounts = [
+      { currency: 'USDC', available_balance: { value: '100' }, hold: { value: '50' } },
+      { currency: 'TEST', available_balance: { value: '6' }, hold: { value: '4' } }
+    ]
+    adapter.openOrdersList = [
+      {
+        order_id: 'stop1',
+        product_id: 'TEST-USDC',
+        side: 'SELL',
+        order_type: 'STOP_LIMIT',
+        status: 'OPEN',
+        order_configuration: {
+          stop_limit_stop_limit_gtc: { base_size: '10', limit_price: '1.05', stop_price: '1.1', stop_direction: 'STOP_DIRECTION_STOP_DOWN' }
+        }
+      }
+    ]
+    bot.updateSettings({ mode: 'paper' })
+    const res = await bot.syncPaperWithProduction()
+    expect(res.ok).toBe(true)
+    expect(res.message).toMatch(/1 position/i)
+    const st = bot.getState()
+    expect(st.positions).toHaveLength(1)
+    const pos = st.positions[0]
+    expect(pos.product).toBe('TEST-USDC')
+    expect(pos.qty).toBeCloseTo(10, 8)
+    expect(pos.avgEntry).toBeGreaterThan(1)
+    expect(pos.stopPrice).toBeCloseTo(1.1, 6)
+    expect(pos.stopLimit).toBeCloseTo(1.05, 6)
+    // paper cash mirrors production USDC available + hold
+    expect(st.usdc.available).toBeCloseTo(150, 6)
+    expect(st.positions[0].marketValue).toBeGreaterThan(10)
+    // baseline reset to the mirrored equity
+    expect(bot.dayState!.startEquity).toBeCloseTo(150 + pos.marketValue, 4)
+    expect(adapter.createCalls).toBe(0)
+    expect(adapter.cancelCalls).toBe(0)
+    expect(st.decisions.some((d) => d.kind === 'paper.resync')).toBe(true)
+    // resync records a fresh total-equity point (cash + mirrored positions)
+    const curve = st.equityCurve
+    expect(curve.length).toBeGreaterThan(0)
+    expect(curve[curve.length - 1].equity).toBeCloseTo(bot.getState().day!.equity, 1)
+    expect(curve[curve.length - 1].equity).toBeGreaterThan(150) // includes the TEST position value
+    db.close()
+  }, 30000)
+})
+
+describe('history backfill', () => {
+  it('rolls positions/cash back through today\'s fills and writes past day stats + equity points', async () => {
+    const { db, adapter, bot } = makeBot()
+    const daily = genCandles(260, 86400)
+    const lastClose = Number(daily[daily.length - 1].close.toFixed(6))
+    const prevClose = Number(daily[daily.length - 2].close.toFixed(6))
+    const today = new Date().toISOString().slice(0, 10)
+    const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10)
+    // current live state after today's BUY: 20 TEST held, 50 USDC free
+    adapter.accounts = [
+      { currency: 'USDC', available_balance: { value: '50' }, hold: { value: '0' } },
+      { currency: 'TEST', available_balance: { value: '20' }, hold: { value: '0' } }
+    ]
+    const fillSize = 10
+    const fee = 0.25
+    adapter.fillsRangeList = [
+      {
+        trade_id: 'f-today',
+        order_id: 'o1',
+        product_id: 'TEST-USDC',
+        side: 'BUY',
+        price: String(lastClose),
+        size: String(fillSize),
+        commission: String(fee),
+        liquidity_indicator: 'MAKER',
+        trade_time: `${today}T10:00:00.000Z`
+      }
+    ]
+    bot.updateSettings({ mode: 'dryrun' })
+    const res = await bot.backfillHistory(3)
+    expect(res.ok).toBe(true)
+    const rows = bot.getState().dayHistory
+    const rowY = rows.find((r) => r.date === yesterday)
+    expect(rowY).toBeTruthy()
+    // Undo today's buy -> yesterday: 10 TEST, cash = 50 + 10*lastClose + fee
+    const cashY = 50 + fillSize * lastClose + fee
+    const eqY = cashY + 10 * lastClose
+    expect(rowY!.equity).toBeCloseTo(eqY, 1)
+    expect(rowY!.trades).toBe(0)
+    // day-2 equity: same holdings but valued at the previous day's close
+    const prevDate = new Date(Date.now() - 2 * 86400000).toISOString().slice(0, 10)
+    const rowPrev = rows.find((r) => r.date === prevDate)
+    expect(rowPrev).toBeTruthy()
+    expect(rowPrev!.equity).toBeCloseTo(cashY + 10 * prevClose, 1)
+    // yesterday's pnl = equity change driven by the close move on the held 10 TEST
+    expect(rowY!.pnlNet).toBeCloseTo(10 * (lastClose - prevClose), 1)
+    // equity snapshots written for backfilled days
+    expect(bot.getState().equityCurve.some((p) => p.ts.startsWith(yesterday))).toBe(true)
+    expect(bot.getState().decisions.some((d) => d.kind === 'history.backfill')).toBe(true)
+    db.close()
+  }, 30000)
+
+  it('filters decision trail and approvals by account scope (paper vs production)', async () => {
+    const { db, bot } = makeBot()
+    db.addDecision(null, 'paper.resync', 'paper only decision', {}, 'paper')
+    db.addDecision(null, 'history.backfill', 'production decision', {}, 'production')
+    db.insertApproval({
+      id: 'a-paper',
+      intent: { kind: 'entry.new', product: 'TEST-USDC', params: {}, reason: 'paper' },
+      scope: 'paper',
+      status: 'pending',
+      createdAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 60000).toISOString()
+    })
+    db.insertApproval({
+      id: 'a-prod',
+      intent: { kind: 'entry.new', product: 'TEST-USDC', params: {}, reason: 'prod' },
+      scope: 'production',
+      status: 'pending',
+      createdAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 60000).toISOString()
+    })
+    bot.updateSettings({ mode: 'paper' })
+    const paperState = bot.getState()
+    expect(paperState.decisions.map((d) => d.summary)).toContain('paper only decision')
+    expect(paperState.decisions.map((d) => d.summary)).not.toContain('production decision')
+    expect(paperState.approvals.map((a) => a.id)).toEqual(['a-paper'])
+
+    bot.updateSettings({ mode: 'dryrun' })
+    const prodState = bot.getState()
+    expect(prodState.decisions.map((d) => d.summary)).toContain('production decision')
+    expect(prodState.decisions.map((d) => d.summary)).not.toContain('paper only decision')
+    expect(prodState.approvals.map((a) => a.id)).toEqual(['a-prod'])
+    // Approving a paper approval while in production mode is refused.
+    const res = await bot.decideApproval('a-paper', 'approve')
+    expect(res.ok).toBe(false)
+    db.close()
+  })
+
+  it('blocks live mode in dev builds (separate DB / no interference with production)', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'trader-dev-'))
+    const db = new Db(join(dir, 'dev.db'))
+    db.kvSet('settings', { mode: 'live', killSwitch: false, goalType: 'pct', goalValue: 6 })
+    const adapter = new FakeAdapter()
+    const bot = new Bot(db, adapter, () => {}, { liveAllowed: false })
+    expect(bot.liveAllowed).toBe(false)
+    expect(bot.settings.mode).toBe('dryrun') // sanitized on startup
+    expect(bot.status().liveAllowed).toBe(false)
+    bot.updateSettings({ mode: 'live' })
+    expect(bot.settings.mode).toBe('dryrun')
+    bot.updateSettings({ mode: 'paper' })
+    bot.updateSettings({ mode: 'live' })
+    expect(bot.settings.mode).toBe('paper') // stays on previous non-live mode
+    db.close()
+  })
+
+  it('anchors today\'s baseline to yesterday\'s backfilled close (close-to-close consistency)', async () => {
+    const { db, adapter, bot } = makeBot()
+    adapter.accounts = [
+      { currency: 'USDC', available_balance: { value: '50' }, hold: { value: '0' } },
+      { currency: 'TEST', available_balance: { value: '20' }, hold: { value: '0' } }
+    ]
+    bot.updateSettings({ mode: 'dryrun' })
+    const res = await bot.backfillHistory(3)
+    expect(res.ok).toBe(true)
+    const rows = bot.getState().dayHistory
+    const today = new Date().toISOString().slice(0, 10)
+    const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10)
+    const yRow = rows.find((r) => r.date === yesterday)!
+    const tRow = rows.find((r) => r.date === today)!
+    expect(tRow.startEquity).toBeCloseTo(yRow.equity, 2)
+    db.close()
+  }, 30000)
+
+  it('backfill returns an error when not connected', async () => {
+    const { db, adapter, bot } = makeBot()
+    adapter.authStatus = async () => ({ auth: 'oauth', state: 'expired', granted_scope: 'test' })
+    const res = await bot.backfillHistory(3)
+    expect(res.ok).toBe(false)
+    expect(res.message).toMatch(/not connected/i)
+    db.close()
+  })
+})
