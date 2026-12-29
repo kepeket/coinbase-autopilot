@@ -30,6 +30,50 @@ Autopilot watches the market, turns fee-aware signals into trade proposals, and 
 
 ---
 
+## A look inside
+
+> **Demo data only.** Every screenshot below is generated from synthetic data in Dry-run mode — no real balances, positions or account information are shown.
+
+<p align="center">
+  <img src="docs/screenshots/desktop-dashboard.png" alt="Autopilot desktop dashboard with synthetic demo data" width="100%" />
+</p>
+
+<p align="center">
+  <sub><strong>Overview</strong> — live equity, daily goal, monthly compound pace, equity curve and daily results in one view.</sub>
+</p>
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/screenshots/desktop-approvals.png" alt="Autopilot approvals inbox" width="100%" /><br />
+      <sub><strong>Approvals inbox</strong> — order preview, fee-aware sizing and an advisory classifier verdict before anything executes.</sub>
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/screenshots/desktop-positions.png" alt="Autopilot positions and resting orders" width="100%" /><br />
+      <sub><strong>Positions &amp; resting orders</strong> — portfolio share, trailing highs, stops and targets, plus what is resting on Coinbase.</sub>
+    </td>
+  </tr>
+</table>
+
+<table>
+  <tr>
+    <td align="center" width="33%" valign="top">
+      <img src="docs/screenshots/mobile-overview.png" alt="Autopilot phone overview" width="230" /><br />
+      <sub><strong>Phone · Overview</strong><br />goal pace, cooldown and positions</sub>
+    </td>
+    <td align="center" width="33%" valign="top">
+      <img src="docs/screenshots/mobile-approvals.png" alt="Autopilot phone approvals" width="230" /><br />
+      <sub><strong>Phone · Approvals</strong><br />review and decide from your pocket</sub>
+    </td>
+    <td align="center" width="33%" valign="top">
+      <img src="docs/screenshots/mobile-alerts.png" alt="Autopilot phone alerts" width="230" /><br />
+      <sub><strong>Phone · Alerts</strong><br />approvals, cooldowns and protective events</sub>
+    </td>
+  </tr>
+</table>
+
+---
+
 ## Feature tour
 
 ### Trading engine
