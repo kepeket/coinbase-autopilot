@@ -48,6 +48,8 @@ export interface PolicyCaps {
   highVolAtrPct: number
   /** Minimum candidate score inside the high-volatility sleeve. */
   highVolScoreMin: number
+  /** Auto-approve new entries routed through the risky high-volatility bucket (still bounded by the bucket). */
+  highVolAutoApprove: boolean
   trailPct: number
   trailMinStepPct: number
   trailThrottleSec: number

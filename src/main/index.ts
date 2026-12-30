@@ -1,4 +1,4 @@
-import { app, BrowserWindow, safeStorage, shell } from 'electron'
+import { app, BrowserWindow, Notification, safeStorage, shell } from 'electron'
 import { existsSync, mkdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { Db } from './db'
@@ -8,7 +8,7 @@ import { registerIpc } from './ipc'
 import { Updater } from './updater'
 import { CompanionManager } from './companion/manager'
 import type { SecretCodec } from './companion/push'
-import type { UpdateInfo } from '../shared/types'
+import type { ApprovalView, UpdateInfo } from '../shared/types'
 
 // GUI apps launched from Finder/Dock get a minimal PATH; make Homebrew binaries
 // (coinbase CLI, opencode, node) resolvable for our child processes.
@@ -50,8 +50,70 @@ let bot: Bot | null = null
 let updater: Updater | null = null
 let companion: CompanionManager | null = null
 let notifyTimer: NodeJS.Timeout | null = null
+/** IDs of pending approvals already seen (seeded at startup so old pending items don't notify). */
+let seenApprovalIds: string[] | null = null
+
+function focusApprovals(): void {
+  if (!mainWindow || mainWindow.isDestroyed()) return
+  if (mainWindow.isMinimized()) mainWindow.restore()
+  mainWindow.show()
+  mainWindow.focus()
+  mainWindow.webContents.send('navigate:approvals')
+}
+
+function notifyNewApprovals(fresh: ApprovalView[]): void {
+  if (!fresh.length || !Notification.isSupported()) return
+  if (fresh.length === 1) {
+    const a = fresh[0]
+    const base = a.intent.product ? a.intent.product.split('-')[0] : 'Autopilot'
+    const body = (a.intent.summary || a.intent.reason || 'New order waiting for your decision').slice(0, 180)
+    const n = new Notification({ title: `Approval needed · ${base}`, body })
+    n.on('click', focusApprovals)
+    n.show()
+    return
+  }
+  const body = fresh
+    .slice(0, 3)
+    .map((a) => `${a.intent.summary || a.intent.reason || a.intent.kind}`)
+    .join(' · ')
+    .slice(0, 200)
+  const n = new Notification({ title: `${fresh.length} approvals needed · Autopilot`, body })
+  n.on('click', focusApprovals)
+  n.show()
+}
+
+/**
+ * Keep the macOS dock badge in sync with pending approvals and fire a native notification
+ * when a new approval arrives. The first sync seeds the seen set so approvals already
+ * pending at launch update the badge without replaying notifications.
+ */
+function syncApprovalAttention(): void {
+  if (!bot) return
+  let pending: ApprovalView[]
+  try {
+    pending = bot.getState().approvals.filter((a) => a.status === 'pending')
+  } catch {
+    return
+  }
+  if (process.platform === 'darwin' && app.dock) {
+    try {
+      app.dock.setBadge(pending.length > 0 ? String(pending.length) : isDev ? 'DEV' : '')
+    } catch {
+      /* ignore */
+    }
+  }
+  if (seenApprovalIds === null) {
+    seenApprovalIds = pending.map((a) => a.id)
+    return
+  }
+  const seen = new Set(seenApprovalIds)
+  const fresh = pending.filter((a) => !seen.has(a.id))
+  if (fresh.length) notifyNewApprovals(fresh)
+  seenApprovalIds = pending.map((a) => a.id)
+}
 
 function notifyRenderer(): void {
+  syncApprovalAttention()
   companion?.notifyChange()
   if (notifyTimer) return
   notifyTimer = setTimeout(() => {

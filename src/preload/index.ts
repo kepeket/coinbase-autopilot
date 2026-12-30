@@ -58,6 +58,13 @@ const api = {
     return () => {
       ipcRenderer.removeListener('state:update', listener)
     }
+  },
+  onNavigateApprovals: (cb: () => void) => {
+    const listener = () => cb()
+    ipcRenderer.on('navigate:approvals', listener)
+    return () => {
+      ipcRenderer.removeListener('navigate:approvals', listener)
+    }
   }
 }
 

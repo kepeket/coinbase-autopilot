@@ -45,6 +45,7 @@ export interface AppApi {
     testPush(): Promise<CompanionPushTestResult>
   }
   onUpdate(cb: () => void): () => void
+  onNavigateApprovals(cb: () => void): () => void
 }
 
 declare global {

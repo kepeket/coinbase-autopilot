@@ -268,6 +268,7 @@ export class Bot {
     caps.highVolAtrPct = Number.isFinite(hvAtr) ? Math.min(50, Math.max(0.1, hvAtr)) : 3
     const hvScore = Number(caps.highVolScoreMin)
     caps.highVolScoreMin = Number.isFinite(hvScore) ? Math.min(100, Math.max(0, hvScore)) : 85
+    caps.highVolAutoApprove = caps.highVolAutoApprove === true || (caps.highVolAutoApprove as any) === 'true'
     caps.trailPct = Math.min(0.5, Math.max(0.005, Number(caps.trailPct) || 0.08))
     caps.trailMinStepPct = Math.min(0.5, Math.max(0.001, Number(caps.trailMinStepPct) || 0.01))
     caps.trailThrottleSec = Math.max(0, Number(caps.trailThrottleSec) || 0)

@@ -69,6 +69,17 @@ export function evaluatePolicy(
     case 'entry.new':
     case 'position.add': {
       const usdc = ctx.orderUsdc ?? 0
+      // Risky-equity bucket: when enabled, NEW entries explicitly routed to the high-vol bucket
+      // may execute without manual approval. Forbidden stays forbidden; every other guardrail
+      // (bucket budget, max positions, cooldown, market regime, order caps) still applies.
+      if (
+        intent.kind === 'entry.new' &&
+        mode === 'approval' &&
+        caps.highVolAutoApprove === true &&
+        intent.meta?.sleeve === 'highVol'
+      ) {
+        mode = 'auto'
+      }
       if (mode === 'auto' && caps.autoEntryMaxUsdc > 0 && usdc > caps.autoEntryMaxUsdc) {
         mode = 'approval'
         reasons.push(`order ${usdc.toFixed(2)} USDC exceeds auto-entry cap ${caps.autoEntryMaxUsdc}`)

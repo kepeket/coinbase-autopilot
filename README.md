@@ -22,7 +22,7 @@ Autopilot watches the market, turns fee-aware signals into trade proposals, and 
 
 ## Why Autopilot
 
-- **Risk first, automation second.** A deterministic policy matrix, position/size caps, a daily loss breaker, post-loss cooldowns and an overdrive mode sit between every signal and every order.
+- **Risk first, automation second.** A deterministic policy matrix, position/size caps, a risky equity bucket, a daily loss breaker, cooldowns and an overdrive mode sit between every signal and every order.
 - **Fee-aware by design.** Break-even, targets and R:R account for maker/taker fees from the start — not as an afterthought.
 - **Human override where it matters.** Entering or adding to a position can require approval with a live preview and an advisory LLM risk note; exits and protective ratchets stay available.
 - **Your keys stay yours.** Authentication uses the official `coinbase` CLI (device OAuth or a scoped CDP key in your OS keychain). No exchange credentials are stored in the app database or this repository.
@@ -87,7 +87,8 @@ Autopilot watches the market, turns fee-aware signals into trade proposals, and 
 ### Risk, goals & cooldowns
 
 - **Policy matrix** per action: `auto`, `approval` or `forbidden`.
-- **Risk caps** on positions, % equity per position, order size, daily loss, minimum score and R:R — plus an optional **high-volatility sleeve** (% of equity allowed to take high-score, high-ATR setups at a lower R:R gate).
+- **Risk caps** on positions, % equity per position, order size, daily loss, minimum score and R:R.
+- **Risky equity bucket:** a separate settings group with a capped slice of equity (% of equity) allowed to take high-score, high-ATR, lower-R:R setups; shows bucket size in USDC, deployed exposure and free budget. An optional **auto-approve new orders from this bucket** toggle lets new entries routed through the bucket execute under the entry policy’s `approval` mode without waiting (never bypasses `forbidden`, the bucket cap, position/order caps, cooldown, market risk-off or the daily breaker).
 - **Daily goal** (default 6% of equity or a fixed USDC amount) measured mark-to-market, net of fees, on a UTC day.
 - **Overdrive** after the goal: tighter trail, smaller new entries and an optional equity floor.
 - **Daily loss breaker:** exits tradable positions to USDC and starts a cooldown instead of writing off the whole day.
@@ -97,6 +98,7 @@ Autopilot watches the market, turns fee-aware signals into trade proposals, and 
 ### Approvals, assistant & audit
 
 - **Approvals inbox** with expiry, order preview, account scope and an advisory LLM classifier.
+- **macOS attention:** the dock badge shows the number of pending approvals and a native notification fires when a new approval arrives; clicking it focuses the app and opens the Approvals inbox.
 - Approving re-validates policy limits, cooldown, market regime, mode and expiry, refreshes the quote/preview (re-pricing a stale post-only limit to the live bid) on the backend before executing — and each approval is single-flight locked, even across desktop and phone.
 - Optional **natural-language chat** (via `opencode`) proposes settings changes as inspectable patches; `mode` and `killSwitch` are never LLM-editable.
 - Local **SQLite** stores settings, snapshots, orders, fills, decisions and audit history. Paper and production trails are isolated by account scope.

@@ -31,6 +31,7 @@ export function createDefaultPolicy(): Policy {
       highVolMinRR: 0.7,
       highVolAtrPct: 3,
       highVolScoreMin: 85,
+      highVolAutoApprove: false,
       trailPct: 0.08,
       trailMinStepPct: 0.01,
       trailThrottleSec: 60,

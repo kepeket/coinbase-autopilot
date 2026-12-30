@@ -125,6 +125,34 @@ describe('policy matrix & guardrails', () => {
     expect(evaluatePolicy(auto, { kind: 'entry.new', product: 'X-USDC', params: {}, reason: '' }, { orderUsdc: 50 }).mode).toBe('auto')
     expect(evaluatePolicy(auto, { kind: 'entry.new', product: 'X-USDC', params: {}, reason: '' }, { orderUsdc: 500 }).mode).toBe('forbidden')
   })
+  it('can auto-approve new entries routed to the risky equity bucket without weakening guardrails', () => {
+    const baseCaps = settings.policy.caps
+    expect(baseCaps.highVolAutoApprove).toBe(false)
+    const hvIntent = { kind: 'entry.new' as const, product: 'X-USDC', params: {}, reason: '', meta: { sleeve: 'highVol' } }
+    const stdIntent = { kind: 'entry.new' as const, product: 'X-USDC', params: {}, reason: '' }
+    // Off by default: bucket entries still wait for approval.
+    expect(evaluatePolicy(settings, hvIntent, { orderUsdc: 5 }).mode).toBe('approval')
+    const bucketAuto = mergeSettings({
+      policy: { ...settings.policy, caps: { ...baseCaps, highVolAutoApprove: true, maxOrderUsdc: 100, autoEntryMaxUsdc: 0 } }
+    })
+    expect(evaluatePolicy(bucketAuto, hvIntent, { orderUsdc: 5 }).mode).toBe('auto')
+    // Only entry.new routed to the bucket: standard entries and adds still need approval.
+    expect(evaluatePolicy(bucketAuto, stdIntent, { orderUsdc: 5 }).mode).toBe('approval')
+    expect(evaluatePolicy(bucketAuto, { ...hvIntent, kind: 'position.add' }, { orderUsdc: 5 }).mode).toBe('approval')
+    // Explicit forbidden policy and order caps are never bypassed.
+    const forbidden = mergeSettings({
+      policy: {
+        ...bucketAuto.policy,
+        matrix: { ...bucketAuto.policy.matrix, 'entry.new': 'forbidden' }
+      }
+    })
+    expect(evaluatePolicy(forbidden, hvIntent, { orderUsdc: 5 }).mode).toBe('forbidden')
+    expect(evaluatePolicy(bucketAuto, hvIntent, { orderUsdc: 500 }).mode).toBe('forbidden')
+    const entryCap = mergeSettings({
+      policy: { ...bucketAuto.policy, caps: { ...bucketAuto.policy.caps, autoEntryMaxUsdc: 3 } }
+    })
+    expect(evaluatePolicy(entryCap, hvIntent, { orderUsdc: 5 }).mode).toBe('approval')
+  })
   it('lowering take-profit asks for approval even if auto', () => {
     const r = evaluatePolicy(settings, { kind: 'tp.set', product: 'X-USDC', params: { price: 1.0 }, reason: '' }, { currentTp: 1.1, newTp: 1.0 })
     expect(r.mode).toBe('approval')
@@ -141,7 +169,7 @@ describe('chat patch sanitizer', () => {
       goalValue: 4,
       mode: 'live',
       killSwitch: true,
-      policy: { matrix: { 'entry.new': 'auto' }, caps: { trailPct: 0.05, bogus: 5 } },
+      policy: { matrix: { 'entry.new': 'auto' }, caps: { trailPct: 0.05, highVolAutoApprove: true, bogus: 5 } },
       universe: { maxSpreadBps: 12 },
       evil: 'x'
     }) as any
@@ -151,6 +179,7 @@ describe('chat patch sanitizer', () => {
     expect(p.evil).toBeUndefined()
     expect(p.policy.matrix['entry.new']).toBe('auto')
     expect(p.policy.caps.trailPct).toBe(0.05)
+    expect(p.policy.caps.highVolAutoApprove).toBe(true)
     expect(p.policy.caps.bogus).toBeUndefined()
     expect(p.universe.maxSpreadBps).toBe(12)
   })

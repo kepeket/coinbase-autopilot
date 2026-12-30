@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { Save, RotateCcw, BrainCircuit, Shield, SlidersHorizontal, Globe, Gauge, Rocket, RefreshCw } from 'lucide-react'
+import { Save, RotateCcw, BrainCircuit, Shield, SlidersHorizontal, Globe, Gauge, Rocket, RefreshCw, Flame } from 'lucide-react'
 import type { DashboardState, PolicyMode, Settings as SettingsT, ActionKind } from '../../../shared/types'
 import { ACTION_KINDS, ACTION_LABELS } from '../../../shared/types'
 import { Badge, Button, Card, Field, Toggle, fmtUsd, inputCls, tsShort } from '../ui'
@@ -114,6 +114,11 @@ export default function SettingsPage({ state, refresh }: { state: DashboardState
 
   const caps = draft.policy.caps
   const matrix = draft.policy.matrix
+  const equity = state.day?.equity ?? 0
+  const riskyBucketUsdc = (equity * Math.max(0, Number(caps.highVolSharePct) || 0)) / 100
+  const riskyDeployed = state.positions.filter((p) => p.sleeve === 'highVol').reduce((s, p) => s + (p.marketValue || 0), 0)
+  const riskyFree = Math.max(0, riskyBucketUsdc - riskyDeployed)
+  const riskyUsedPct = riskyBucketUsdc > 0 ? Math.min(100, (riskyDeployed / riskyBucketUsdc) * 100) : 0
 
   const modeTone = (m: PolicyMode) => (m === 'auto' ? 'text-emerald-300' : m === 'approval' ? 'text-amber-300' : 'text-rose-300')
 
@@ -351,10 +356,6 @@ export default function SettingsPage({ state, refresh }: { state: DashboardState
           <NumField label="Min reward:risk" hint="against ATR-based target" value={caps.minRiskReward} step={0.1} min={0} onChange={(v) => mut((d) => { d.policy.caps.minRiskReward = v })} />
           <NumField label="TP ATR(4h) multiple" hint="target = entry + x × ATR(4h)" value={caps.tpAtrMult} step={0.1} min={0.25} max={10} onChange={(v) => mut((d) => { d.policy.caps.tpAtrMult = v })} />
           <NumField label="TP trail (%)" hint="take-profit ratchets up · 0 = off" value={Number((caps.tpTrailPct * 100).toFixed(3))} step={0.25} min={0} max={50} onChange={(v) => mut((d) => { d.policy.caps.tpTrailPct = v / 100 })} />
-          <NumField label="High-vol sleeve (% equity)" hint="0 = off · aggressive R:R bucket" value={caps.highVolSharePct} step={1} min={0} max={100} onChange={(v) => mut((d) => { d.policy.caps.highVolSharePct = v })} />
-          <NumField label="High-vol min R:R" hint="gate inside the sleeve" value={caps.highVolMinRR} step={0.05} min={0} max={5} onChange={(v) => mut((d) => { d.policy.caps.highVolMinRR = v })} />
-          <NumField label="High-vol min ATR(4h) (%)" value={caps.highVolAtrPct} step={0.25} min={0.1} max={50} onChange={(v) => mut((d) => { d.policy.caps.highVolAtrPct = v })} />
-          <NumField label="High-vol min score" value={caps.highVolScoreMin} step={1} min={0} max={100} onChange={(v) => mut((d) => { d.policy.caps.highVolScoreMin = v })} />
           <NumField label="Trail (%)" hint="stop below high-water mark" value={Number((caps.trailPct * 100).toFixed(3))} step={0.5} min={0.5} max={50} onChange={(v) => mut((d) => { d.policy.caps.trailPct = v / 100 })} />
           <NumField label="Trail min step (%)" value={Number((caps.trailMinStepPct * 100).toFixed(3))} step={0.25} min={0.1} max={50} onChange={(v) => mut((d) => { d.policy.caps.trailMinStepPct = v / 100 })} />
           <NumField label="Trail throttle (seconds)" value={caps.trailThrottleSec} step={5} min={0} onChange={(v) => mut((d) => { d.policy.caps.trailThrottleSec = v })} />
@@ -363,7 +364,56 @@ export default function SettingsPage({ state, refresh }: { state: DashboardState
         <div className="mt-3 text-[11px] leading-relaxed text-slate-500">
           Cooldown pauses <strong className="text-slate-300">new entries/adds only</strong> after the daily loss breaker or overdrive floor breach — ordinary stop-loss fills no longer lock the bot out. New entries are also paused while BTC-USDC is below its 1h EMA50 (market risk-off) and resume automatically when it reclaims it.
           The entry target is independent of the daily goal: <strong className="text-slate-300">{caps.tpAtrMult}× ATR(4h)</strong>, gated at R:R ≥ {caps.minRiskReward}; the take-profit then ratchets up with price, staying {Number((caps.tpTrailPct * 100).toFixed(2))}% above the mark{caps.tpTrailPct > 0 ? '' : ' (off)'}.
-          High-volatility sleeve: {caps.highVolSharePct > 0 ? `${caps.highVolSharePct}% of equity may go to candidates scoring ≥ ${caps.highVolScoreMin} with ATR(4h) ≥ ${caps.highVolAtrPct}% and R:R ≥ ${caps.highVolMinRR}` : 'off'}.
+          Aggressive, lower-R:R setups are handled separately by the risky equity bucket below.
+        </div>
+      </Card>
+
+      {/* Risky equity bucket */}
+      <Card className="p-4">
+        <div className="mb-3 flex items-center gap-2 text-sm font-medium text-slate-200">
+          <Flame size={15} className="text-orange-400" /> Risky equity bucket
+        </div>
+        <div className="mb-3 grid gap-2 sm:grid-cols-3">
+          <div className="rounded-lg border border-white/[0.06] bg-black/20 p-2.5">
+            <div className="text-[10px] uppercase tracking-wide text-slate-500">Bucket size</div>
+            <div className="mt-0.5 text-sm font-semibold tabular-nums text-slate-100">{fmtUsd(riskyBucketUsdc)}</div>
+            <div className="text-[10px] text-slate-500">{caps.highVolSharePct}% of {fmtUsd(equity)} equity</div>
+          </div>
+          <div className="rounded-lg border border-white/[0.06] bg-black/20 p-2.5">
+            <div className="text-[10px] uppercase tracking-wide text-slate-500">Deployed in bucket</div>
+            <div className="mt-0.5 text-sm font-semibold tabular-nums text-amber-200">{fmtUsd(riskyDeployed)}</div>
+            <div className="text-[10px] text-slate-500">{state.positions.filter((p) => p.sleeve === 'highVol').length} open bucket position(s)</div>
+          </div>
+          <div className="rounded-lg border border-white/[0.06] bg-black/20 p-2.5">
+            <div className="text-[10px] uppercase tracking-wide text-slate-500">Free bucket</div>
+            <div className="mt-0.5 text-sm font-semibold tabular-nums text-emerald-300">{fmtUsd(riskyFree)}</div>
+            <div className="text-[10px] text-slate-500">available for new risky entries</div>
+          </div>
+        </div>
+        <div className="mb-3 h-1.5 overflow-hidden rounded-full bg-white/[0.06]">
+          <div className="h-full rounded-full bg-gradient-to-r from-amber-400 to-rose-400 transition-all" style={{ width: `${riskyUsedPct}%` }} />
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          <NumField label="Bucket size (% of equity)" hint="0 = off" value={caps.highVolSharePct} step={1} min={0} max={100} onChange={(v) => mut((d) => { d.policy.caps.highVolSharePct = v })} />
+          <NumField label="Min R:R" hint="gate inside the bucket" value={caps.highVolMinRR} step={0.05} min={0} max={5} onChange={(v) => mut((d) => { d.policy.caps.highVolMinRR = v })} />
+          <NumField label="Min ATR(4h) (%)" value={caps.highVolAtrPct} step={0.25} min={0.1} max={50} onChange={(v) => mut((d) => { d.policy.caps.highVolAtrPct = v })} />
+          <NumField label="Min candidate score" value={caps.highVolScoreMin} step={1} min={0} max={100} onChange={(v) => mut((d) => { d.policy.caps.highVolScoreMin = v })} />
+        </div>
+        <div className="mt-3 flex items-center justify-between gap-3 rounded-lg border border-white/[0.06] bg-black/20 px-3 py-2">
+          <div>
+            <div className="text-xs font-medium text-slate-200">Auto-approve new orders from this bucket</div>
+            <div className="mt-0.5 text-[10px] leading-relaxed text-slate-500">
+              When “Open new position” is set to <span className="text-amber-300">approval</span>, new entries routed through this bucket execute without waiting in Approvals. They still cannot exceed the bucket, max positions, cooldown, market risk-off gate or order caps; “forbidden” always stays forbidden.
+            </div>
+          </div>
+          <Toggle checked={caps.highVolAutoApprove === true} onChange={(v) => mut((d) => { d.policy.caps.highVolAutoApprove = v })} />
+        </div>
+        <div className="mt-3 text-[11px] leading-relaxed text-slate-500">
+          This bucket is a capped slice of equity allowed to take more aggressive, lower-R:R high-volatility setups.
+          {caps.highVolSharePct > 0
+            ? ` Up to ${caps.highVolSharePct}% of equity (${fmtUsd(riskyBucketUsdc)}) may go to candidates scoring ≥ ${caps.highVolScoreMin} with ATR(4h) ≥ ${caps.highVolAtrPct}% and R:R ≥ ${caps.highVolMinRR}.`
+            : ' Currently off (0% of equity).'}
+          {' '}Bucket positions stay tagged on the Positions page while open and get the same trailing stop, take-profit and exit protection as any other position.
         </div>
       </Card>
 

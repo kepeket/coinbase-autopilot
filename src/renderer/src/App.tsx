@@ -67,6 +67,14 @@ export default function App() {
   }, [refresh])
 
   useEffect(() => {
+    const unsub = window.api.onNavigateApprovals(() => {
+      setNav('approvals')
+      void refresh()
+    })
+    return unsub
+  }, [refresh])
+
+  useEffect(() => {
     let alive = true
     const load = () => {
       void window.api.app
