@@ -220,8 +220,17 @@ export class Bot {
     const now = Date.now()
     if (!force && now - this.lastEquitySnapshot < 60_000) return
     const todayStart = `${todayUtc()}T00:00:00.000Z`
-    // Keep intraday points for today only; day-end points (backfill / rollover) are retained forever.
-    this.db.db.prepare("DELETE FROM equity_snapshots WHERE ts < ? AND ts NOT LIKE '%T23:59:59.000Z'").run(todayStart)
+    // Keep full intraday resolution for today; compact older days to one point per hour plus the
+    // day-end close so the historical curve keeps its shape without growing without bound.
+    this.db.db
+      .prepare(
+        `DELETE FROM equity_snapshots
+         WHERE ts < ? AND ts NOT LIKE '%T23:59:59.000Z'
+           AND ts NOT IN (
+             SELECT MAX(ts) FROM equity_snapshots WHERE ts < ? GROUP BY substr(ts, 1, 13)
+           )`
+      )
+      .run(todayStart, todayStart)
     this.db.addEquitySnapshot(new Date().toISOString(), Math.round(this.snapshot.equity * 100) / 100)
     this.lastEquitySnapshot = now
   }
@@ -1447,21 +1456,25 @@ export class Bot {
   getState(): DashboardState {
     const history: DayHistoryRow[] = this.db.listDayStats(60)
     const scope = this.accountScope()
-    // Historical equity curve: one real close per tracked day (from forward day stats) + today's
-    // live snapshots. Older intraday snapshots are dropped; no synthetic pre-tracking points.
+    // Historical equity curve: real snapshots (today intraday + compacted past points) merged with
+    // one real close per tracked day from forward day stats. No synthetic pre-tracking points.
     const today = todayUtc()
-    const todayStart = `${today}T00:00:00.000Z`
-    const historyCloses = [...history]
-      .filter((d) => d.date < today && Number.isFinite(d.equity) && d.equity > 0)
-      .sort((a, b) => a.date.localeCompare(b.date))
-      .map((d) => ({ ts: `${d.date}T23:59:59.000Z`, equity: d.equity }))
-    const intraday = this.db.listEquity(5000).filter((p) => p.ts >= todayStart)
+    const pointByTs = new Map<string, number>()
+    for (const p of this.db.listEquity(5000)) pointByTs.set(p.ts, p.equity)
+    for (const d of history) {
+      if (d.date < today && Number.isFinite(d.equity) && d.equity > 0) {
+        pointByTs.set(`${d.date}T23:59:59.000Z`, d.equity)
+      }
+    }
+    const equityCurve = [...pointByTs.entries()]
+      .map(([ts, equity]) => ({ ts, equity }))
+      .sort((a, b) => a.ts.localeCompare(b.ts))
     return {
       auth: this.snapshot.auth,
       settings: this.settings,
       day: this.dayState,
       dayHistory: history,
-      equityCurve: [...historyCloses, ...intraday],
+      equityCurve,
       positions: this.snapshot.positions,
       orders: this.snapshot.openOrders,
       candidates: this.candidates,
