@@ -659,4 +659,21 @@ describe('history backfill', () => {
     expect(res.message).toMatch(/not connected/i)
     db.close()
   })
+
+  it('clears a transient monitor error once reconcile recovers', async () => {
+    const { db, adapter, bot } = makeBot()
+    bot.updateSettings({ mode: 'dryrun' })
+    await (bot as any).monitor()
+    expect(bot.getState().bot.lastError).toBeUndefined()
+    const origBalances = adapter.balances.bind(adapter)
+    adapter.balances = async () => {
+      throw new Error('fetch failed')
+    }
+    await (bot as any).monitor()
+    expect(bot.getState().bot.lastError).toBe('fetch failed')
+    adapter.balances = origBalances
+    await (bot as any).monitor()
+    expect(bot.getState().bot.lastError).toBeUndefined()
+    db.close()
+  })
 })

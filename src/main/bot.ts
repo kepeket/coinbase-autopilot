@@ -113,6 +113,7 @@ export class Bot {
   private lastMonitorAt?: string
   nextCycleAt?: string
   lastError?: string
+  private lastErrorSource: 'monitor' | 'cycle' | null = null
   cycleCount = 0
 
   constructor(db: Db, adapter: Adapter, onChange: () => void, opts: { liveAllowed?: boolean } = {}) {
@@ -204,9 +205,19 @@ export class Bot {
     try {
       this.lastMonitorAt = new Date().toISOString()
       await this.reconcile()
+      // A transient monitor failure (e.g. Coinbase CLI/network "fetch failed") must not keep the
+      // "Last issue" banner up after monitoring has recovered. Cycle errors clear at the next cycle.
+      if (this.lastErrorSource === 'monitor') {
+        this.lastError = undefined
+        this.lastErrorSource = null
+      }
       this.onChange()
     } catch (e: any) {
-      this.lastError = e?.message || String(e)
+      const msg = e?.message || String(e)
+      const changed = this.lastError !== msg || this.lastErrorSource !== 'monitor'
+      this.lastError = msg
+      this.lastErrorSource = 'monitor'
+      if (changed) this.onChange()
     }
   }
 
@@ -735,6 +746,7 @@ export class Bot {
     const cycleId = randomUUID()
     try {
       this.lastError = undefined
+      this.lastErrorSource = null
       await this.reconcile()
       this.approvals.expireOld()
       if (this.snapshot.connected && this.dayState && !this.settings.killSwitch) {
@@ -864,6 +876,7 @@ export class Bot {
           this.logDecision(cycleId, res.ok ? 'intent.executed' : 'intent.failed', `${intent.summary || intent.reason} — ${res.message}`, { intent, res })
           if (!res.ok) {
             this.lastError = res.message
+            this.lastErrorSource = 'cycle'
             if (intent.kind === 'exit.toUsdc') allExitsOk = false
           }
           if (res.ok && (intent.kind === 'exit.toUsdc' || intent.kind === 'exit.market') && !protectiveEvent) {
@@ -895,6 +908,7 @@ export class Bot {
       this.recordEquitySnapshot(true)
     } catch (e: any) {
       this.lastError = e?.message || String(e)
+      this.lastErrorSource = 'cycle'
       this.logDecision(cycleId, 'cycle.error', this.lastError || 'unknown error')
     } finally {
       this.cycling = false
