@@ -143,17 +143,19 @@ export class CoinbaseCliAdapter implements Adapter {
   }
 
   async products(): Promise<ProductInfo[]> {
-    const r = await runCli(['products', 'list', '--paginate'], 60000)
+    // Explicit SPOT filter: some tickers (e.g. STRK) are both a crypto pair and a US-listed equity,
+    // and this bot only trades spot crypto.
+    const r = await runCli(['products', 'list', 'product_type==SPOT', '--paginate'], 60000)
     const list: any[] = Array.isArray(r?.products) ? r.products : []
     return list as ProductInfo[]
   }
 
   async product(id: string): Promise<ProductInfo> {
-    return (await runCli(['products', 'get', id])) as ProductInfo
+    return (await runCli(['products', 'get', id, 'product_type==SPOT'])) as ProductInfo
   }
 
   async bestBidAsk(product: string): Promise<{ bid: number; ask: number; mid: number; time?: string }> {
-    const r = await runCli(['products', 'best-bid-ask', `product_ids==${product}`], 15000)
+    const r = await runCli(['products', 'best-bid-ask', 'product_type==SPOT', `product_ids==${product}`], 15000)
     const pb = r?.pricebooks?.[0]
     const bid = Number(pb?.bids?.[0]?.price)
     const ask = Number(pb?.asks?.[0]?.price)
@@ -223,11 +225,14 @@ export class CoinbaseCliAdapter implements Adapter {
   }
 
   async preview(params: Record<string, any>): Promise<Record<string, any>> {
-    return (await runCli(['orders', 'preview', ...kvArgs(params)], 30000)) as Record<string, any>
+    // Always pin SPOT: shared tickers (e.g. STRK-USDC) are ambiguous between spot and US equities.
+    const p = { product_type: 'SPOT', ...params }
+    return (await runCli(['orders', 'preview', ...kvArgs(p)], 30000)) as Record<string, any>
   }
 
   async create(params: Record<string, any>): Promise<{ order_id?: string; [k: string]: any }> {
-    return (await runCli(['orders', 'create', ...kvArgs(params)], 30000)) as any
+    const p = { product_type: 'SPOT', ...params }
+    return (await runCli(['orders', 'create', ...kvArgs(p)], 30000)) as any
   }
 
   async cancel(ids: string[]): Promise<any> {

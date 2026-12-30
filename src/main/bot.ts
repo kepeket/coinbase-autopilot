@@ -1327,11 +1327,12 @@ export class Bot {
 
   stateSummary(): string {
     const d = this.dayState
+    const cd = this.cooldownStatus()
     const parts: string[] = [
       `Mode: ${this.settings.mode}; connected=${this.snapshot.connected}; killSwitch=${this.settings.killSwitch}`,
       `Equity: ${this.snapshot.equity.toFixed(2)} USDC; cash available ${this.snapshot.usdc.available.toFixed(2)}; cash on hold ${this.snapshot.usdc.hold.toFixed(2)}`,
       d
-        ? `Day ${d.date}: pnl ${d.pnlNet.toFixed(2)} USDC (${d.pnlPct.toFixed(2)}%), goal ${d.goalUsdc.toFixed(2)} USDC, status ${d.goalStatus}, overdrive ${d.overdrive}, breaker ${d.breakerTriggered}`
+        ? `Day ${d.date}: pnl ${d.pnlNet.toFixed(2)} USDC (${d.pnlPct.toFixed(2)}%), goal ${d.goalUsdc.toFixed(2)} USDC, status ${d.goalStatus}, overdrive ${d.overdrive}, breakerAlreadyTriggeredEarlierToday=${d.breakerTriggered}${cd.active ? `, cooldown ACTIVE (${cd.minutesRemaining}m remaining: ${cd.reason ?? 'loss'})` : ', cooldown inactive — new entries are allowed'}`
         : 'Day stats unavailable',
       `Positions: ${this.snapshot.positions.length ? this.snapshot.positions.map((p) => `${p.product} qty=${p.qty} mark=${p.mark} stop=${p.stopPrice ?? 'none'} tp=${p.tpPrice ?? 'none'}`).join(' | ') : 'none'}`,
       `Open orders: ${this.snapshot.openOrders.length}`
