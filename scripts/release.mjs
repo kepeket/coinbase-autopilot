@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
- * Build, ad-hoc sign, package and (by default) install a new version of Coinbase Trader
- * into /Applications WITHOUT losing the production database or settings.
+ * Build, sign with a stable Developer ID identity when available, package and (by default)
+ * install a new version of Coinbase Trader into /Applications WITHOUT losing the production
+ * database or settings.
  *
  *   npm run release                 full release (typecheck, tests, build, package, dmg, install, relaunch)
  *   npm run release -- --skip-tests skip vitest
@@ -51,6 +52,21 @@ function capture(cmd, args) {
   } catch {
     return ''
   }
+}
+
+/**
+ * macOS Keychain ties app access permissions to the code-signing identity. Ad-hoc signing gives
+ * every build a new identity, so safeStorage (the companion VAPID key) re-prompts after each
+ * update. Prefer a stable Developer ID Application identity when one is installed; fall back to
+ * ad-hoc only for machines without one.
+ */
+function resolveSigningIdentity() {
+  const override = String(process.env.AUTOPILOT_SIGN_IDENTITY || '').trim()
+  const identities = capture('security', ['find-identity', '-v', '-p', 'codesigning'])
+  const match = identities.match(/^\s*\d+\)\s+([0-9A-F]{40})\s+"(Developer ID Application:[^"]+)"/m)
+  if (override) return { signWith: override, label: override, stable: true }
+  if (match) return { signWith: match[1], label: match[2], stable: true }
+  return { signWith: '-', label: 'ad-hoc', stable: false }
 }
 
 function quitProductionApp() {
@@ -121,9 +137,18 @@ run('npx', ['electron-builder', '--mac', 'dir', '--arm64'], {
 })
 if (!existsSync(builtApp)) throw new Error(`Packaged app not found at ${builtApp}`)
 
-log('Ad-hoc sign + verify')
-run('codesign', ['--force', '--deep', '--sign', '-', builtApp])
+const signing = resolveSigningIdentity()
+log(
+  signing.stable
+    ? `Sign with stable identity + verify: ${signing.label}`
+    : 'Ad-hoc sign + verify (no Developer ID Application identity found)'
+)
+run('codesign', ['--force', '--deep', '--sign', signing.signWith, builtApp])
 run('codesign', ['--verify', '--deep', '--strict', '--verbose=1', builtApp])
+if (signing.stable) {
+  const req = capture('codesign', ['-d', '-r-', builtApp])
+  console.log(`  designated requirement: ${req.replace(/^.*?designated => /, '')}`)
+}
 
 log('Build DMG')
 run('hdiutil', ['create', '-volname', APP_NAME, '-srcfolder', builtApp, '-ov', '-format', 'UDZO', dmgPath])

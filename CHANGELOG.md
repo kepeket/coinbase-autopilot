@@ -3,6 +3,11 @@
 All notable changes to **Autopilot — Coinbase Trader** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses semantic versioning.
 
+## [0.9.7] — 2026-12-30
+
+### Fixed
+- **Stable macOS code signing:** releases now sign with the installed `Developer ID Application` identity instead of a fresh ad-hoc signature every build. macOS Keychain permissions for the companion/VAPID safeStorage item persist across updates, so the phone PWA no longer re-prompts for Keychain access after each release. (One final prompt is expected on the first Developer ID-signed launch because the Keychain item was created by the previous ad-hoc-signed version.) The release script falls back to ad-hoc signing only when no Developer ID identity exists.
+
 ## [0.9.6] — 2026-12-30
 
 ### Added

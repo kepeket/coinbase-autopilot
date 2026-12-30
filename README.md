@@ -231,7 +231,7 @@ The shared modules in `src/shared/` contain no Electron or browser dependencies,
 | `npm run release` | macOS pipeline: checks → build → package/sign → DMG → DB backup → install → relaunch |
 | `npm run icon` | Regenerate `build/icon.*` from `build/icon.svg` |
 
-**Release flow:** `scripts/release.mjs` builds an ad-hoc-signed macOS app and DMG, backs up the production database outside the bundle (`backups/`), replaces the installed app, writes `update.json` and relaunches. A running older instance shows a "New version is installed — click to reload" banner.
+**Release flow:** `scripts/release.mjs` builds the macOS app and DMG, signs it with a stable `Developer ID Application` identity when one is present in the login Keychain (falling back to ad-hoc on machines without one), backs up the production database outside the bundle (`backups/`), replaces the installed app, writes `update.json` and relaunches. A running older instance shows a "New version is installed — click to reload" banner. Stable signing keeps macOS Keychain permissions across updates, so the companion PWA does not re-prompt for the safeStorage/VAPID key after every release.
 
 **Dev isolation:** unpackaged runs use a separate data directory and block live trading. `AUTOPILOT_USER_DATA=<dir>` can point smoke tests at a temporary copy of the database; never run dev builds against the production data directory.
 
