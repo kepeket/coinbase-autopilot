@@ -159,6 +159,9 @@ export function sanitizeSettingsPatch(raw: any): Partial<Settings> | null {
         'highVolMinRR',
         'highVolAtrPct',
         'highVolScoreMin',
+        'trailAtrMult',
+        'trailMinPct',
+        'trailMaxPct',
         'trailPct',
         'trailMinStepPct',
         'trailThrottleSec',
@@ -177,6 +180,9 @@ export function sanitizeSettingsPatch(raw: any): Partial<Settings> | null {
       if (num(raw.policy.overdrive.trailFactor) !== undefined) o.trailFactor = Math.min(1, Math.max(0.1, num(raw.policy.overdrive.trailFactor) as number))
       if (num(raw.policy.overdrive.sizeFactor) !== undefined) o.sizeFactor = Math.min(1, Math.max(0, num(raw.policy.overdrive.sizeFactor) as number))
       if (bool(raw.policy.overdrive.floorEnabled) !== undefined) o.floorEnabled = bool(raw.policy.overdrive.floorEnabled)
+      if (num(raw.policy.overdrive.floorCushionPct) !== undefined) {
+        o.floorCushionPct = Math.min(0.05, Math.max(0, num(raw.policy.overdrive.floorCushionPct) as number))
+      }
       if (Object.keys(o).length) pol.overdrive = o
     }
     if (Object.keys(pol).length) out.policy = pol
@@ -241,8 +247,8 @@ export class LlmService {
       'universe {includeMajors, minVolumeUsd, maxSpreadBps, excludeStablecoins},',
       'llm {enabled, model, classifyEnabled},',
       'policy {matrix {(action): "auto"|"approval"|"forbidden"}, caps {maxPositions, maxPositionPct, dailyLossPct, cooldownMinutes,',
-      'maxOrderUsdc, autoEntryMaxUsdc, minScore, minRiskReward, tpAtrMult, tpTrailPct, highVolSharePct, highVolMinRR, highVolAtrPct, highVolScoreMin, highVolAutoApprove, trailPct, trailMinStepPct, trailThrottleSec, limitGapPct},',
-      'overdrive {trailFactor, sizeFactor, floorEnabled}}.',
+      'maxOrderUsdc, autoEntryMaxUsdc, minScore, minRiskReward, tpAtrMult, tpTrailPct, highVolSharePct, highVolMinRR, highVolAtrPct, highVolScoreMin, highVolAutoApprove, trailAtrMult, trailMinPct, trailMaxPct, trailPct, trailMinStepPct, trailThrottleSec, limitGapPct},',
+      'overdrive {trailFactor, sizeFactor, floorEnabled, floorCushionPct}}.',
       'Do NOT propose trading mode (paper/live) or kill switch changes; tell the user to use the UI for those.',
       'Only propose a patch when the user asks to change settings; otherwise proposedPatch must be null.',
       'Valid action keys: ' + ACTION_KINDS.join(', ') + '.',

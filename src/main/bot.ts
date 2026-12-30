@@ -12,6 +12,7 @@ import { PaperBroker, type PaperPosition } from './services/paper'
 import { LlmService } from './services/llm'
 import { ApprovalService } from './services/approvals'
 import { mergeSettings } from '../shared/defaults'
+import { isProtectiveFloorBreached } from '../shared/day'
 import { floorToIncrement } from '../shared/money'
 import { ema, emaSeries, rsiSeries, atrSeries } from '../shared/indicators'
 import type {
@@ -123,6 +124,21 @@ export class Bot {
     this.onChange = onChange
     this.liveAllowed = opts.liveAllowed !== false
     this.settings = mergeSettings(db.kvGet<Partial<Settings>>('settings'))
+    // One-time default update for existing installs: trailing stops now adapt to ATR(1h), so lower
+    // the old 1% ratchet step to the new 0.5% default unless it was left at the legacy default.
+    if (!db.kvGet('trail_defaults_v1')) {
+      if (this.settings.policy.caps.trailMinStepPct === 0.01) {
+        this.settings = mergeSettings({
+          ...this.settings,
+          policy: {
+            ...this.settings.policy,
+            caps: { ...this.settings.policy.caps, trailMinStepPct: 0.005 }
+          }
+        })
+        db.kvSet('settings', this.settings)
+      }
+      db.kvSet('trail_defaults_v1', { ts: new Date().toISOString() })
+    }
     // Dev/unpackaged builds must never place real orders alongside the production app.
     if (!this.liveAllowed && this.settings.mode === 'live') {
       this.settings = { ...this.settings, mode: 'dryrun' }
@@ -274,6 +290,17 @@ export class Bot {
         this.lastError = undefined
         this.lastErrorSource = null
       }
+      // The protective floor is checked on every monitor tick, not only every 5-minute cycle:
+      // waiting for the next cycle lets equity fall well below the target before liquidating.
+      // Dry-run keeps simulating only in full cycles so it does not spam dry-run decisions.
+      if (
+        this.snapshot.connected &&
+        !this.settings.killSwitch &&
+        !this.isDryRun() &&
+        isProtectiveFloorBreached(this.dayState)
+      ) {
+        await this.runCycle()
+      }
       this.onChange()
     } catch (e: any) {
       const msg = e?.message || String(e)
@@ -331,10 +358,17 @@ export class Bot {
     const hvScore = Number(caps.highVolScoreMin)
     caps.highVolScoreMin = Number.isFinite(hvScore) ? Math.min(100, Math.max(0, hvScore)) : 85
     caps.highVolAutoApprove = caps.highVolAutoApprove === true || (caps.highVolAutoApprove as any) === 'true'
+    caps.trailAtrMult = Math.min(10, Math.max(0.1, Number(caps.trailAtrMult) || 1.5))
+    caps.trailMinPct = Math.min(0.5, Math.max(0.005, Number(caps.trailMinPct) || 0.02))
+    caps.trailMaxPct = Math.min(0.5, Math.max(caps.trailMinPct, Number(caps.trailMaxPct) || 0.05))
     caps.trailPct = Math.min(0.5, Math.max(0.005, Number(caps.trailPct) || 0.08))
-    caps.trailMinStepPct = Math.min(0.5, Math.max(0.001, Number(caps.trailMinStepPct) || 0.01))
+    caps.trailMinStepPct = Math.min(0.5, Math.max(0.001, Number(caps.trailMinStepPct) || 0.005))
     caps.trailThrottleSec = Math.max(0, Number(caps.trailThrottleSec) || 0)
     caps.limitGapPct = Math.min(0.5, Math.max(0, Number(caps.limitGapPct) || 0.015))
+    const floorCushion = Number(merged.policy.overdrive.floorCushionPct)
+    merged.policy.overdrive.floorCushionPct = Number.isFinite(floorCushion)
+      ? Math.min(0.05, Math.max(0, floorCushion))
+      : 0.0025
 
     this.settings = merged
     this.db.kvSet('settings', merged)
@@ -880,7 +914,10 @@ export class Bot {
       if (!(Number(bs.floorTarget) > 0)) bs.floorTarget = Number(bs.floorEquity) || startEquity + goalUsdc
       const floorTarget = Number(bs.floorTarget)
       const feeBuffer = this.estimatedLiquidationFee()
-      equityFloor = Math.round((floorTarget + feeBuffer) * 100) / 100
+      const cushion = this.estimatedFloorCushion()
+      // Cushion triggers earlier than the exact fee-inclusive floor so reaction time and market-sell
+      // slippage are paid out of profit rather than eating into the goal target.
+      equityFloor = Math.ceil((floorTarget + feeBuffer + cushion) * 100) / 100
       bs.floorEquity = equityFloor
       // Arm once equity reaches the fee-inclusive floor. Once triggered, the floor halts new
       // entries for the rest of the UTC day (to guarantee ending at least at the goal target).
@@ -927,11 +964,22 @@ export class Bot {
   }
 
   /** Estimated taker fee (USDC, rounded up to cents) to market-sell all open positions. */
+  private openPositionsValue(): number {
+    return this.snapshot.positions.reduce((sum, p) => sum + (Number.isFinite(p.marketValue) ? Math.max(0, p.marketValue) : 0), 0)
+  }
+
   private estimatedLiquidationFee(): number {
-    const positionsValue = this.snapshot.positions.reduce((sum, p) => sum + (Number.isFinite(p.marketValue) ? Math.max(0, p.marketValue) : 0), 0)
+    const positionsValue = this.openPositionsValue()
     const taker = Math.max(0, Number(this.fees.taker) || 0)
     if (!(positionsValue > 0) || !(taker > 0)) return 0
     return Math.ceil(positionsValue * taker * 100) / 100
+  }
+
+  private estimatedFloorCushion(): number {
+    const positionsValue = this.openPositionsValue()
+    const cushion = Math.max(0, Number(this.settings.policy.overdrive.floorCushionPct) || 0)
+    if (!(positionsValue > 0) || !(cushion > 0)) return 0
+    return Math.ceil(positionsValue * cushion * 100) / 100
   }
 
   // ---------------- cycle ----------------
@@ -1548,7 +1596,10 @@ export class Bot {
         : 'Day stats unavailable',
       `Positions: ${this.snapshot.positions.length ? this.snapshot.positions.map((p) => `${p.product} qty=${p.qty} mark=${p.mark} stop=${p.stopPrice ?? 'none'} tp=${p.tpPrice ?? 'none'}${p.sleeve === 'highVol' ? ' sleeve=highVol' : ''}`).join(' | ') : 'none'}`,
       (() => {
-        const sr = summarizeSleeveRisk(this.snapshot.positions, this.snapshot.products)
+        const sr = summarizeSleeveRisk(this.snapshot.positions, this.snapshot.products, {
+          exitFeeRate: this.fees.taker,
+          limitGapPct: this.settings.policy.caps.limitGapPct
+        })
         return `Risk weight: normal ${sr.regularCount} pos risk ${sr.regularRiskUsdc.toFixed(2)} USDC; high-risk ${sr.highVolCount} pos risk ${sr.highVolRiskUsdc.toFixed(2)} / budget ${sr.highVolRiskBudgetUsdc.toFixed(2)} USDC (remaining ${sr.highVolRiskRemainingUsdc.toFixed(2)})`
       })(),
       `Open orders: ${this.snapshot.openOrders.length}`,
@@ -1604,7 +1655,10 @@ export class Bot {
       dayHistory: history,
       equityCurve,
       positions: this.snapshot.positions,
-      sleeveRisk: summarizeSleeveRisk(this.snapshot.positions, this.snapshot.products),
+      sleeveRisk: summarizeSleeveRisk(this.snapshot.positions, this.snapshot.products, {
+        exitFeeRate: this.fees.taker,
+        limitGapPct: this.settings.policy.caps.limitGapPct
+      }),
       orders: this.snapshot.openOrders,
       candidates: this.candidates,
       approvals: this.db.listApprovals(undefined, 60, scope),

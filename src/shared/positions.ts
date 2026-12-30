@@ -21,11 +21,37 @@ export function isDustPosition(
   return false
 }
 
-/** USDC loss between the current mark and the resting stop price (0 if no stop / stop above mark). */
-export function stopRiskUsdc(pos: { qty: number; mark?: number | null; stopPrice?: number | null }): number {
+export interface StopRiskOptions {
+  /** Exit fee rate (fraction); deducted from the stop-limit proceeds. */
+  exitFeeRate?: number
+  /** Fallback stop-limit gap when the position has no explicit stopLimit price. */
+  limitGapPct?: number
+}
+
+/**
+ * USDC loss between the current mark and the worst-case stop-limit exit, including exit fee.
+ * With no options this is the legacy trigger-only, fee-free risk.
+ */
+export function stopRiskUsdc(
+  pos: { qty: number; mark?: number | null; stopPrice?: number | null; stopLimit?: number | null },
+  opts: StopRiskOptions = {}
+): number {
   if (!(pos.qty > 0) || pos.mark == null || pos.stopPrice == null) return 0
   if (!(pos.mark > 0) || !(pos.stopPrice > 0)) return 0
-  return pos.qty * Math.max(0, pos.mark - pos.stopPrice)
+  const gap = Math.max(0, opts.limitGapPct ?? 0)
+  const limit = pos.stopLimit != null && pos.stopLimit > 0 ? pos.stopLimit : pos.stopPrice * (1 - gap)
+  const exitFee = Math.min(0.99, Math.max(0, opts.exitFeeRate ?? 0))
+  return pos.qty * Math.max(0, pos.mark - limit * (1 - exitFee))
+}
+
+/** Worst-case loss per unit bought at entry and stopped out at stopLimit, including fees. */
+export function entryRiskPerUnit(
+  entry: number,
+  stopLimit: number,
+  fees: { maker: number; taker: number }
+): number {
+  if (!(entry > 0) || !(stopLimit > 0)) return 0
+  return Math.max(0, entry * (1 + fees.maker) - stopLimit * (1 - fees.taker))
 }
 
 /**
@@ -35,7 +61,8 @@ export function stopRiskUsdc(pos: { qty: number; mark?: number | null; stopPrice
  */
 export function summarizeSleeveRisk(
   positions: PositionView[],
-  products: Map<string, ProductInfo>
+  products: Map<string, ProductInfo>,
+  riskOpts?: StopRiskOptions
 ): SleeveRiskSummary {
   let regularCount = 0
   let highVolCount = 0
@@ -47,7 +74,7 @@ export function summarizeSleeveRisk(
     if (!prod) continue
     if (STABLECOINS.has(p.product.split('-')[0])) continue
     if (isDustPosition(p, prod)) continue
-    const risk = stopRiskUsdc(p)
+    const risk = stopRiskUsdc(p, riskOpts)
     if (p.sleeve === 'highVol') {
       highVolCount++
       highVolRiskUsdc += risk

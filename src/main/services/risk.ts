@@ -1,7 +1,7 @@
 import { evaluatePolicy } from '../../shared/policy'
 import { STABLECOINS } from '../../shared/defaults'
-import { ceilToIncrement } from '../../shared/money'
-import { isDustPosition, summarizeSleeveRisk } from '../../shared/positions'
+import { ceilToIncrement, floorToIncrement } from '../../shared/money'
+import { entryRiskPerUnit, isDustPosition, summarizeSleeveRisk } from '../../shared/positions'
 import type { FeeRates, Intent, OrderView, PositionView, ProductInfo, Settings } from '../../shared/types'
 
 export interface RiskContext {
@@ -68,8 +68,18 @@ export class RiskService {
         if (orderUsdc < Number(prod.quote_min_size || 1)) return forbid('below minimum notional')
         if (orderUsdc > ctx.usdcAvailable + 1e-6) return forbid('insufficient available USDC')
         if (intent.kind === 'entry.new' && intent.meta?.sleeve === 'highVol') {
-          const sleeveRisk = summarizeSleeveRisk(ctx.positions, ctx.products)
-          const orderRisk = baseSize * Math.max(0, limitPrice - stop)
+          const sleeveRisk = summarizeSleeveRisk(ctx.positions, ctx.products, {
+            exitFeeRate: fees.taker,
+            limitGapPct: caps.limitGapPct
+          })
+          const stopLimitRaw = Number(intent.params.stopLimitPrice)
+          const stopLimit =
+            stopLimitRaw > 0
+              ? stopLimitRaw
+              : priceInc > 0
+                ? floorToIncrement(stop * (1 - caps.limitGapPct), priceInc)
+                : stop * (1 - caps.limitGapPct)
+          const orderRisk = baseSize * entryRiskPerUnit(limitPrice, stopLimit, fees)
           if (orderRisk > sleeveRisk.highVolRiskRemainingUsdc + 1e-6) {
             return forbid(
               `high-risk stop risk ${orderRisk.toFixed(2)} USDC exceeds remaining regular-position risk budget ${sleeveRisk.highVolRiskRemainingUsdc.toFixed(2)} USDC (${sleeveRisk.regularCount} normal position(s))`

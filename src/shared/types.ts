@@ -50,9 +50,15 @@ export interface PolicyCaps {
   highVolScoreMin: number
   /** Auto-approve new entries routed through the risky high-volatility bucket (still bounded by the bucket). */
   highVolAutoApprove: boolean
+  /** Trailing stop = ATR(1h)% × this multiple, clamped to trailMinPct..trailMaxPct. */
+  trailAtrMult: number
+  trailMinPct: number
+  trailMaxPct: number
+  /** Fixed trailing stop fallback used only when ATR(1h) is unavailable. */
   trailPct: number
   trailMinStepPct: number
   trailThrottleSec: number
+  /** Limit price sits this fraction below the stop trigger. */
   limitGapPct: number
 }
 
@@ -60,6 +66,8 @@ export interface OverdriveSettings {
   trailFactor: number
   sizeFactor: number
   floorEnabled: boolean
+  /** Extra early-trigger cushion (fraction of open position value) for reaction time / slippage. */
+  floorCushionPct: number
 }
 
 export interface Policy {

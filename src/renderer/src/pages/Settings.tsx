@@ -356,7 +356,10 @@ export default function SettingsPage({ state, refresh }: { state: DashboardState
           <NumField label="Min reward:risk" hint="against ATR-based target" value={caps.minRiskReward} step={0.1} min={0} onChange={(v) => mut((d) => { d.policy.caps.minRiskReward = v })} />
           <NumField label="TP ATR(4h) multiple" hint="target = entry + x × ATR(4h)" value={caps.tpAtrMult} step={0.1} min={0.25} max={10} onChange={(v) => mut((d) => { d.policy.caps.tpAtrMult = v })} />
           <NumField label="TP trail (%)" hint="take-profit ratchets up · 0 = off" value={Number((caps.tpTrailPct * 100).toFixed(3))} step={0.25} min={0} max={50} onChange={(v) => mut((d) => { d.policy.caps.tpTrailPct = v / 100 })} />
-          <NumField label="Trail (%)" hint="stop below high-water mark" value={Number((caps.trailPct * 100).toFixed(3))} step={0.5} min={0.5} max={50} onChange={(v) => mut((d) => { d.policy.caps.trailPct = v / 100 })} />
+          <NumField label="ATR trail multiple" hint="trail = x × ATR(1h), clamped below" value={caps.trailAtrMult} step={0.1} min={0.1} max={10} onChange={(v) => mut((d) => { d.policy.caps.trailAtrMult = v })} />
+          <NumField label="Trail min (%)" hint="floor for ATR trail" value={Number((caps.trailMinPct * 100).toFixed(3))} step={0.25} min={0.5} max={50} onChange={(v) => mut((d) => { d.policy.caps.trailMinPct = v / 100 })} />
+          <NumField label="Trail max (%)" hint="cap for ATR trail" value={Number((caps.trailMaxPct * 100).toFixed(3))} step={0.25} min={0.5} max={50} onChange={(v) => mut((d) => { d.policy.caps.trailMaxPct = v / 100 })} />
+          <NumField label="Fallback trail (%)" hint="used only if ATR(1h) is unavailable" value={Number((caps.trailPct * 100).toFixed(3))} step={0.5} min={0.5} max={50} onChange={(v) => mut((d) => { d.policy.caps.trailPct = v / 100 })} />
           <NumField label="Trail min step (%)" value={Number((caps.trailMinStepPct * 100).toFixed(3))} step={0.25} min={0.1} max={50} onChange={(v) => mut((d) => { d.policy.caps.trailMinStepPct = v / 100 })} />
           <NumField label="Trail throttle (seconds)" value={caps.trailThrottleSec} step={5} min={0} onChange={(v) => mut((d) => { d.policy.caps.trailThrottleSec = v })} />
           <NumField label="Stop limit gap (%)" hint="limit below stop trigger" value={Number((caps.limitGapPct * 100).toFixed(3))} step={0.25} min={0} max={50} onChange={(v) => mut((d) => { d.policy.caps.limitGapPct = v / 100 })} />
@@ -364,6 +367,7 @@ export default function SettingsPage({ state, refresh }: { state: DashboardState
         <div className="mt-3 text-[11px] leading-relaxed text-slate-500">
           Cooldown pauses <strong className="text-slate-300">new entries/adds only</strong> after the daily loss breaker or overdrive floor breach — ordinary stop-loss fills no longer lock the bot out. New entries are also paused while BTC-USDC is below its 1h EMA50 (market risk-off) and resume automatically when it reclaims it.
           The entry target is independent of the daily goal: <strong className="text-slate-300">{caps.tpAtrMult}× ATR(4h)</strong>, gated at R:R ≥ {caps.minRiskReward}; the take-profit then ratchets up with price, staying {Number((caps.tpTrailPct * 100).toFixed(2))}% above the mark{caps.tpTrailPct > 0 ? '' : ' (off)'}.
+          The trailing stop tracks <strong className="text-slate-300">{caps.trailAtrMult}× ATR(1h)</strong>, clamped to {Number((caps.trailMinPct * 100).toFixed(1))}%–{Number((caps.trailMaxPct * 100).toFixed(1))}% below the high-water mark; once it would move above entry it locks at least the fee-inclusive break-even price.
           Aggressive, lower-R:R setups are handled separately by the risky equity bucket below.
         </div>
       </Card>
@@ -435,15 +439,16 @@ export default function SettingsPage({ state, refresh }: { state: DashboardState
         <div className="grid gap-3 sm:grid-cols-3">
           <NumField label="Trail factor (× normal trail)" value={draft.policy.overdrive.trailFactor} step={0.1} min={0.1} max={1} onChange={(v) => mut((d) => { d.policy.overdrive.trailFactor = v })} />
           <NumField label="New-entry size factor" value={draft.policy.overdrive.sizeFactor} step={0.1} min={0} max={1} onChange={(v) => mut((d) => { d.policy.overdrive.sizeFactor = v })} />
+          <NumField label="Floor slippage cushion (%)" hint="extra early-trigger buffer on position value" value={Number((draft.policy.overdrive.floorCushionPct * 100).toFixed(3))} step={0.05} min={0} max={5} onChange={(v) => mut((d) => { d.policy.overdrive.floorCushionPct = v / 100 })} />
           <div className="flex items-center justify-between rounded-lg border border-white/[0.06] bg-black/20 px-3 py-2 text-xs">
-            <span className="text-slate-300">Protect equity floor (goal + sell fee)</span>
+            <span className="text-slate-300">Protect equity floor (goal + sell fee + cushion)</span>
             <Toggle checked={draft.policy.overdrive.floorEnabled} onChange={(v) => mut((d) => { d.policy.overdrive.floorEnabled = v })} />
           </div>
         </div>
         <div className="mt-3 text-[11px] leading-relaxed text-slate-500">
           Once the day hits its goal, the bot keeps trading with a tighter trail (×{draft.policy.overdrive.trailFactor}) and smaller new entries (×{draft.policy.overdrive.sizeFactor}).
           {draft.policy.overdrive.floorEnabled
-            ? ' Floor = day’s goal target + estimated taker fee to market-sell all open positions. If equity falls below it, the bot exits tradable positions to USDC and halts new entries for the rest of the UTC day so fees cannot pull the day below target.'
+            ? ` Floor = day’s goal target + estimated taker fee + ${Number((draft.policy.overdrive.floorCushionPct * 100).toFixed(2))}% slippage cushion on open position value. It is checked every monitor tick; if equity falls below it, the bot exits tradable positions to USDC and halts new entries for the rest of the UTC day.`
             : ' No equity floor protection.'}
         </div>
       </Card>

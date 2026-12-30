@@ -33,7 +33,10 @@ export default function Positions({ state, refresh }: { state: DashboardState; r
   const renderCard = (p: PositionView) => {
     const up = (p.unrealized ?? 0) >= 0
     const sharePct = totalEquity > 0 ? (p.marketValue / totalEquity) * 100 : 0
-    const risk = stopRiskUsdc(p)
+    const risk = stopRiskUsdc(p, {
+      exitFeeRate: state.fees.taker,
+      limitGapPct: state.settings.policy.caps.limitGapPct
+    })
     const isRisky = p.sleeve === 'highVol'
     return (
       <Card key={p.product} className={'relative flex flex-col p-3 ' + (isRisky ? 'border-orange-400/20' : '')}>

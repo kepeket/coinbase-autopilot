@@ -3,6 +3,18 @@
 All notable changes to **Autopilot — Coinbase Trader** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses semantic versioning.
 
+## [0.9.6] — 2026-12-30
+
+### Added
+- **ATR-adaptive trailing stop:** trail distance is now `clamp(1.5 × ATR(1h), 2%, 5%)` below the high-water mark instead of a fixed 8%, with Settings controls for the ATR multiple, min/max, and fallback. The stop-limit gap stays at 1.5%.
+- **Fee-aware break-even guard:** once the trail would move above entry, the stop must clear the fee-inclusive break-even price. High-risk sizing/bucket risk now uses the worst-case stop-limit price plus both fees.
+- **Overdrive floor slippage cushion:** triggers at goal target + estimated exit fee + a configurable cushion (default 0.25% of open position value), giving reaction time and market-sell slippage room before the target is at risk. Configurable in Settings → Overdrive.
+
+### Fixed
+- **Protective floor now checks on every monitor tick** (default 30s) instead of waiting for the 5-minute cycle. On a fast drop the bot previously detected the breach several minutes late, after equity was already below the goal target.
+- Reduced default minimum trailing-stop ratchet step from 1% to 0.5% (one-time update for existing installs still on the old default).
+- Fee-aware stop-risk display on Positions cards.
+
 ## [0.9.5] — 2026-12-30
 
 ### Fixed

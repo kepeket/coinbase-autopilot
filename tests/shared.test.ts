@@ -7,8 +7,8 @@ import { evaluatePolicy } from '../src/shared/policy'
 import { sanitizeSettingsPatch } from '../src/main/services/llm'
 import { Db } from '../src/main/db'
 import { normalizeOrder } from '../src/main/coinbase/adapter'
-import { dayDisplayStatus } from '../src/shared/day'
-import { isDustPosition } from '../src/shared/positions'
+import { dayDisplayStatus, isProtectiveFloorBreached } from '../src/shared/day'
+import { entryRiskPerUnit, isDustPosition } from '../src/shared/positions'
 import { StrategyEngine } from '../src/main/services/strategy'
 import { RiskService } from '../src/main/services/risk'
 import type { Candidate, DayState, PositionView, ProductInfo, Settings } from '../src/shared/types'
@@ -618,6 +618,94 @@ describe('dust positions', () => {
     )
   })
 
+  it('trails with ATR(1h) clamped and applies a fee-aware break-even floor only above entry', () => {
+    const strategy = new StrategyEngine()
+    const settings = mergeSettings({
+      policy: { ...createDefaultPolicy(), caps: { ...createDefaultPolicy().caps, trailThrottleSec: 0 } }
+    }) as Settings
+    const nearProd = {
+      ...product,
+      product_id: 'NEAR-USDC',
+      price_increment: '0.0001',
+      base_increment: '0.001',
+      base_min_size: '0.001'
+    } as ProductInfo
+    const nearProducts = new Map(products)
+    nearProducts.set('NEAR-USDC', nearProd)
+    const nearCandidate = {
+      ...candidate,
+      product: 'NEAR-USDC',
+      metrics: { atrPct1h: 2.14 }
+    } as unknown as Candidate
+    const build = (pos: PositionView, atrPct1h = 2.14) =>
+      strategy.build({
+        settings,
+        fees,
+        day,
+        positions: [pos],
+        openOrders: [],
+        candidates: [{ ...nearCandidate, metrics: { atrPct1h } } as Candidate],
+        usdcAvailable: 0,
+        equity: 200,
+        products: nearProducts,
+        pendingKeys: new Set<string>(),
+        now: Date.now()
+      })
+
+    // 1.5 × ATR1h 2.14% = 3.21% trail from the HWM; 1.5% limit gap is preserved.
+    const nearPos = {
+      ...real,
+      product: 'NEAR-USDC',
+      base: 'NEAR',
+      qty: 42.045,
+      available: 42.045,
+      avgEntry: 2.4648,
+      mark: 2.51,
+      stopPrice: 2.3419,
+      stopLimit: null,
+      tpPrice: 2.5663,
+      trailing: { hwm: 2.5455434782608695, trailPct: 0.08, lastMoveAt: 0 }
+    } as PositionView
+    const nearOut = build(nearPos)
+    const nearIntent = nearOut.intents.find((i) => i.kind === 'stop.ratchet')
+    expect(nearIntent?.params.stopPrice).toBe(2.4638)
+    expect(nearIntent?.params.limitPrice).toBe(2.4268)
+    expect(nearIntent?.reason).toContain('1.5× ATR1h 2.14%')
+
+    // Once the trail would rise above entry, it must clear the fee-inclusive break-even price.
+    const beOut = build(
+      {
+        ...nearPos,
+        qty: 10,
+        available: 10,
+        avgEntry: 1,
+        mark: 1.025,
+        stopPrice: 0.95,
+        tpPrice: null,
+        trailing: { hwm: 1.021, trailPct: 0.02, lastMoveAt: 0 }
+      },
+      0.5 // clamped to the 2% trail floor
+    )
+    const beIntent = beOut.intents.find((i) => i.kind === 'stop.ratchet')
+    expect(beIntent?.params.stopPrice).toBe(1.0076) // ceil(1 × 1.0025 / 0.995) at 0.0001 tick
+
+    // Never propose a stop at or above the current mark.
+    const aboveMark = build(
+      {
+        ...nearPos,
+        qty: 10,
+        available: 10,
+        avgEntry: 1,
+        mark: 1,
+        stopPrice: 0.9,
+        tpPrice: null,
+        trailing: { hwm: 1.021, trailPct: 0.02, lastMoveAt: 0 }
+      },
+      0.5
+    )
+    expect(aboveMark.intents.some((i) => i.kind === 'stop.ratchet')).toBe(false)
+  })
+
   it('ratchets take-profit up with mark and validates tp.set above market', () => {
     const strategy = new StrategyEngine()
     const settings = mergeSettings({
@@ -727,6 +815,12 @@ describe('dust positions', () => {
     // Sized so the risky entry's stop risk cannot exceed the normal position's $1 risk budget.
     const orderRisk = Number(intent!.params.baseSize) * (Number(intent!.params.limitPrice) - Number(intent!.params.stopTriggerPrice))
     expect(orderRisk).toBeLessThanOrEqual(1 + 1e-9)
+    // The enforced risk uses the stop-limit price plus both fees, so it stays within the normal
+    // position's own fee/limit-gap-aware risk budget (not merely the trigger-notional $1).
+    const feeAwareOrderRisk =
+      Number(intent!.params.baseSize) *
+      entryRiskPerUnit(Number(intent!.params.limitPrice), Number(intent!.params.stopLimitPrice), fees)
+    expect(feeAwareOrderRisk).toBeLessThanOrEqual(1.1794)
 
     // Sleeve disabled -> the same low-R:R candidate is blocked.
     const offSettings = mergeSettings({
@@ -940,5 +1034,13 @@ describe('day display status', () => {
     expect(dayDisplayStatus('2026-12-29', 'over', '2026-12-29')).toBe('over')
     expect(dayDisplayStatus('2026-12-28', 'missed', '2026-12-29')).toBe('missed')
     expect(dayDisplayStatus('2026-12-29', 'missed', '2026-12-30')).toBe('missed')
+  })
+  it('only breaches the protective floor when armed, untriggered, and equity is below the fee-inclusive floor', () => {
+    const base = { equity: 90, equityFloor: 100, floorArmed: true, floorTriggered: false }
+    expect(isProtectiveFloorBreached(base)).toBe(true)
+    expect(isProtectiveFloorBreached({ ...base, floorArmed: false })).toBe(false)
+    expect(isProtectiveFloorBreached({ ...base, floorTriggered: true })).toBe(false)
+    expect(isProtectiveFloorBreached({ ...base, equity: 100 })).toBe(false)
+    expect(isProtectiveFloorBreached({ ...base, equityFloor: null })).toBe(false)
   })
 })

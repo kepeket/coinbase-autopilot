@@ -1,7 +1,7 @@
-import { affordableQty } from '../../shared/fees'
+import { affordableQty, targetPriceForNet } from '../../shared/fees'
 import { STABLECOINS } from '../../shared/defaults'
 import { ceilToIncrement, floorToIncrement } from '../../shared/money'
-import { isDustPosition, summarizeSleeveRisk } from '../../shared/positions'
+import { entryRiskPerUnit, isDustPosition, summarizeSleeveRisk } from '../../shared/positions'
 import type { Candidate, DayState, FeeRates, Intent, OrderView, PositionView, ProductInfo, Settings } from '../../shared/types'
 
 export interface StrategyInput {
@@ -36,6 +36,7 @@ export class StrategyEngine {
     const caps = settings.policy.caps
     const intents: Intent[] = []
     const trailing: StrategyOutput['trailing'] = {}
+    const candidateByProduct = new Map(input.candidates.map((c) => [c.product, c]))
     const overdrive = day.overdrive
     const breaker = day.pnlPct <= -Math.abs(caps.dailyLossPct) && !day.breakerTriggered
     // Floor is independent of the once-per-day daily-loss breaker: it triggers whenever an armed
@@ -83,7 +84,13 @@ export class StrategyEngine {
       const priceInc = prod.price_increment || '0.000001'
       const baseInc = prod.base_increment || '1'
       const prev = p.trailing
-      const trailPct = Math.max(0.005, caps.trailPct * (overdrive ? settings.policy.overdrive.trailFactor : 1))
+      const atrPct = candidateByProduct.get(p.product)?.metrics.atrPct1h
+      const trailFactor = overdrive ? settings.policy.overdrive.trailFactor : 1
+      const atrTrail =
+        atrPct != null && Number.isFinite(atrPct) && atrPct > 0
+          ? Math.min(caps.trailMaxPct, Math.max(caps.trailMinPct, (atrPct / 100) * caps.trailAtrMult))
+          : null
+      const trailPct = Math.max(0.005, (atrTrail ?? caps.trailPct) * trailFactor)
       const hwm = Math.max(prev?.hwm ?? 0, p.mark)
       trailing[p.product] = { hwm, trailPct, lastMoveAt: prev?.lastMoveAt }
 
@@ -103,7 +110,13 @@ export class StrategyEngine {
         }
       }
 
-      const desiredStop = floorToIncrement(hwm * (1 - trailPct), priceInc)
+      let desiredStop = floorToIncrement(hwm * (1 - trailPct), priceInc)
+      // Fee-aware break-even guard: once the trail would move above entry, make sure the stop
+      // locks at least the fee-inclusive break-even exit price instead of a net loss.
+      if (p.avgEntry != null && p.avgEntry > 0 && desiredStop >= p.avgEntry) {
+        const breakEven = targetPriceForNet(p.avgEntry, 0, fees.maker, fees.taker, priceInc)
+        desiredStop = Math.max(desiredStop, breakEven)
+      }
       const minStep = Math.max(Number(priceInc), ceilToIncrement(p.mark * caps.trailMinStepPct, priceInc))
       const throttled = input.now - (prev?.lastMoveAt ?? 0) >= caps.trailThrottleSec * 1000
       if (!throttled) continue
@@ -116,11 +129,17 @@ export class StrategyEngine {
         baseSize = Number((Math.floor(p.qty / Number(baseInc) + 1e-9) * Number(baseInc)).toFixed(10))
       }
       if (!(baseSize > 0) || !(limit > 0)) continue
+      const trailDetail =
+        atrTrail != null
+          ? ` (${caps.trailAtrMult}× ATR1h ${atrPct!.toFixed(2)}%${overdrive ? `, overdrive ×${trailFactor}` : ''})`
+          : overdrive
+            ? ` (fallback, overdrive ×${trailFactor})`
+            : ''
       intents.push({
         kind: 'stop.ratchet',
         product: p.product,
         params: { baseSize, stopPrice: desiredStop, limitPrice: limit },
-        reason: `Trail ${(trailPct * 100).toFixed(1)}% below ${hwm.toPrecision(6)} high`,
+        reason: `Trail ${(trailPct * 100).toFixed(1)}%${trailDetail} below ${hwm.toPrecision(6)} high`,
         summary: `Raise ${p.product} stop ${p.stopPrice} -> ${desiredStop} (limit ${limit})`,
         meta: { trailing: trailing[p.product], previousStop: p.stopPrice }
       })
@@ -156,7 +175,10 @@ export class StrategyEngine {
         .filter((p) => p.qty > 0 && p.sleeve === 'highVol' && !isDustPosition(p, products.get(p.product)))
         .reduce((s, p) => s + (p.mark != null ? p.qty * p.mark : 0), 0)
       const hvRemaining = Math.max(0, (input.equity * hvShare) / 100 - hvExposure)
-      const sleeveRisk = summarizeSleeveRisk(positions, products)
+      const sleeveRisk = summarizeSleeveRisk(positions, products, {
+        exitFeeRate: fees.taker,
+        limitGapPct: caps.limitGapPct
+      })
       // Risk-parity weight: the high-risk bucket may only carry as much stop-loss risk as the
       // normal R:R positions currently carry together (scales with open normal positions).
       const hvRiskRemaining = sleeveRisk.highVolRiskRemainingUsdc
@@ -186,7 +208,10 @@ export class StrategyEngine {
         const stop = c.proposal.stop
         let size = affordableQty(budget, entry, fees.maker, baseInc)
         if (route === 'highVol') {
-          const riskPerUnit = entry - stop
+          // Worst-case loss is at the stop-limit price, not the trigger, and includes both fees.
+          const stopLimit =
+            c.proposal.stopLimit > 0 ? c.proposal.stopLimit : floorToIncrement(stop * (1 - caps.limitGapPct), priceInc)
+          const riskPerUnit = entryRiskPerUnit(entry, stopLimit, fees)
           if (!(riskPerUnit > 0)) continue
           const riskMaxSize = floorToIncrement(hvRiskRemaining / riskPerUnit, baseInc)
           size = Math.min(size, riskMaxSize)

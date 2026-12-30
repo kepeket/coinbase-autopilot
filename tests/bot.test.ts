@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -364,8 +364,9 @@ describe('cooldowns and market regime', () => {
     await bot.reconcile()
     const d1 = bot.getState().day!
     expect(d1.overdrive).toBe(true)
-    // Target = 800 + 6% (48) = 848; fee buffer = 20 TEST × $1 × 0.5% taker = $0.10.
-    expect(d1.equityFloor).toBeCloseTo(848.1, 2)
+    // Target = 800 + 6% (48) = 848; fee buffer = 20 TEST × $1 × 0.5% taker = $0.10;
+    // default slippage cushion = 20 TEST × $1 × 0.25% = $0.05.
+    expect(d1.equityFloor).toBeCloseTo(848.15, 2)
     expect(d1.floorArmed).toBe(true)
     expect(d1.floorTriggered).toBe(false)
     // With no positions the fee buffer disappears, floor returns to the target level, and the
@@ -377,6 +378,26 @@ describe('cooldowns and market regime', () => {
     expect(d2.equityFloor).toBeCloseTo(848, 2)
     expect(d2.floorArmed).toBe(true)
     expect(d2.floorTriggered).toBe(false)
+    db.close()
+  }, 30000)
+
+  it('runs the protective floor on monitor ticks instead of waiting for the next 5-minute cycle', async () => {
+    const { db, bot } = makeBot()
+    await bot.reconcile()
+    const today = new Date().toISOString().slice(0, 10)
+    const bs = db.kvGet<any>('bot_state') || {}
+    db.kvSet('bot_state', {
+      ...bs,
+      floorDate: today,
+      floorTarget: 5000,
+      floorEquity: 5000,
+      floorArmed: true,
+      floorTriggered: false
+    })
+    const runCycle = vi.spyOn(bot as any, 'runCycle').mockResolvedValue(undefined)
+    await (bot as any).monitor()
+    expect(runCycle).toHaveBeenCalledTimes(1)
+    runCycle.mockRestore()
     db.close()
   }, 30000)
 

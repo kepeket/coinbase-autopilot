@@ -32,12 +32,15 @@ export function createDefaultPolicy(): Policy {
       highVolAtrPct: 3,
       highVolScoreMin: 85,
       highVolAutoApprove: false,
+      trailAtrMult: 1.5,
+      trailMinPct: 0.02,
+      trailMaxPct: 0.05,
       trailPct: 0.08,
-      trailMinStepPct: 0.01,
+      trailMinStepPct: 0.005,
       trailThrottleSec: 60,
       limitGapPct: 0.015
     },
-    overdrive: { trailFactor: 0.5, sizeFactor: 0.5, floorEnabled: true }
+    overdrive: { trailFactor: 0.5, sizeFactor: 0.5, floorEnabled: true, floorCushionPct: 0.0025 }
   }
 }
 

@@ -1,4 +1,4 @@
-import type { GoalStatus } from './types'
+import type { DayState, GoalStatus } from './types'
 
 export type DayDisplayStatus = GoalStatus | 'pending'
 
@@ -8,4 +8,12 @@ export type DayDisplayStatus = GoalStatus | 'pending'
  */
 export function dayDisplayStatus(date: string, status: GoalStatus, todayUtc: string): DayDisplayStatus {
   return date === todayUtc && status === 'missed' ? 'pending' : status
+}
+
+/** True once the armed overdrive floor is breached and protective liquidation should run now. */
+export function isProtectiveFloorBreached(
+  day: Pick<DayState, 'equity' | 'equityFloor' | 'floorArmed' | 'floorTriggered'> | null | undefined
+): boolean {
+  if (!day || day.equityFloor == null) return false
+  return day.floorArmed === true && day.floorTriggered !== true && day.equity < day.equityFloor
 }
