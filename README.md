@@ -260,6 +260,7 @@ Copyright © 2026 Kevin Prettre.
 
 ## Further reading
 
+- [Changelog](./CHANGELOG.md) · [GitHub Releases](https://github.com/kepeket/coinbase-autopilot/releases)
 - [Phone companion setup, OAuth policy & security model](./docs/phone-companion.md)
 - [OpenCode agent setup, Coinbase CLI authentication & useful commands](./docs/opencode-agent-setup.md)
 - [Commercial licensing](./COMMERCIAL-LICENSING.md)
