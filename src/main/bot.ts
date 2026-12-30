@@ -144,6 +144,74 @@ export class Bot {
       db.db.prepare("DELETE FROM equity_snapshots WHERE ts >= ? AND ts NOT LIKE '%T23:59:59.000Z'").run(todayStartIso)
       db.kvSet('equity_cleanup_v2', { ts: new Date().toISOString() })
     }
+    // One-time repair: the legacy history backfill rolled current balances backwards through fills
+    // and ignored deposits/withdrawals/transfers (not exposed by the Coinbase CLI), fabricating
+    // pre-tracking days. Remove those synthetic day rows/closes.
+    if (!db.kvGet('history_cleanup_v3')) {
+      try {
+        this.cleanupSyntheticHistory()
+      } catch {
+        /* non-fatal migration */
+      }
+      db.kvSet('history_cleanup_v3', { ts: new Date().toISOString() })
+    }
+  }
+
+  /** Delete day_stats/equity closes written by the old fills-only backfill (assumed no cash flows). */
+  private cleanupSyntheticHistory(): void {
+    const decisions = this.db.db
+      .prepare("SELECT ts, data FROM decisions WHERE kind = 'history.backfill'")
+      .all() as { ts: string; data?: string }[]
+    const removedDates = new Set<string>()
+    for (const dec of decisions) {
+      if (!dec?.data) continue
+      let data: any
+      try {
+        data = JSON.parse(String(dec.data))
+      } catch {
+        continue
+      }
+      const rows = Array.isArray(data?.rows) ? data.rows : []
+      const tsMs = Date.parse(dec.ts)
+      if (!Number.isFinite(tsMs) || !rows.length) continue
+      for (const row of rows) {
+        const date = typeof row?.date === 'string' ? row.date : ''
+        if (!date || removedDates.has(date)) continue
+        const stats = this.db.db.prepare('SELECT updated_at FROM day_stats WHERE date = ?').get(date) as
+          | { updated_at?: string }
+          | undefined
+        if (!stats) continue
+        const updatedMs = Date.parse(stats.updated_at || '')
+        // Only remove rows written by this backfill run, not days later updated by live tracking.
+        if (!Number.isFinite(updatedMs) || Math.abs(updatedMs - tsMs) > 30_000) continue
+        this.db.db.prepare('DELETE FROM day_stats WHERE date = ?').run(date)
+        this.db.db.prepare('DELETE FROM equity_snapshots WHERE ts = ?').run(`${date}T23:59:59.000Z`)
+        removedDates.add(date)
+      }
+    }
+    if (!removedDates.size) return
+    // The first remaining day may have inherited its start_equity from a synthetic previous close.
+    // Reset its baseline to the first real snapshot of that day, or its own close if none exists.
+    const lastRemoved = [...removedDates].sort().slice(-1)[0]
+    const next = new Date(`${lastRemoved}T00:00:00.000Z`)
+    next.setUTCDate(next.getUTCDate() + 1)
+    const nextDate = next.toISOString().slice(0, 10)
+    const nextRow = this.db.db.prepare('SELECT * FROM day_stats WHERE date = ?').get(nextDate) as any
+    if (nextRow) {
+      const firstSnap = this.db.db
+        .prepare('SELECT equity FROM equity_snapshots WHERE ts LIKE ? ORDER BY ts ASC LIMIT 1')
+        .get(`${nextDate}%`) as { equity?: number } | undefined
+      const equity = Number(nextRow.equity) || 0
+      const baseline = Number(firstSnap?.equity) > 0 ? Number(firstSnap?.equity) : equity
+      const pnlNet = equity - baseline
+      const pnlPct = baseline > 0 ? (pnlNet / baseline) * 100 : 0
+      const goalUsdc = Number(nextRow.goal_usdc) || 0
+      const status = goalUsdc > 0 && pnlNet >= goalUsdc ? (pnlNet >= goalUsdc * 1.5 ? 'over' : 'hit') : 'missed'
+      this.db.db
+        .prepare('UPDATE day_stats SET start_equity = ?, pnl_net = ?, pnl_pct = ?, status = ?, updated_at = ? WHERE date = ?')
+        .run(round2(baseline), round2(pnlNet), Math.round(pnlPct * 1e4) / 1e4, status, new Date().toISOString(), nextDate)
+    }
+    this.db.addAudit('system', 'history.cleanup', { removedDates: [...removedDates].sort() })
   }
 
   /** Persist a mark-to-market TOTAL equity point (cash + marked positions). Throttled to ~1/min. */
@@ -164,21 +232,6 @@ export class Bot {
     if (this.timerMonitor || this.timerCycle) return
     this.scheduleTimers()
     void this.monitor()
-    // One-time automatic history backfill on first launch, so the Dashboard shows past days
-    // (positions/equity reconstructed from Coinbase fills + daily closes).
-    const flag = this.db.kvGet<any>('history_backfill_v2')
-    if (!flag?.done) {
-      setTimeout(() => {
-        void this.backfillHistory(14)
-          .then((r) => {
-            this.db.kvSet('history_backfill_v2', { done: r.ok, ts: new Date().toISOString(), message: r.message })
-            this.onChange()
-          })
-          .catch((e: any) => {
-            this.db.kvSet('history_backfill_v2', { done: false, ts: new Date().toISOString(), message: e?.message || String(e) })
-          })
-      }, 3000)
-    }
   }
 
   stop(): void {
@@ -1291,10 +1344,10 @@ export class Bot {
   }
 
   /**
-   * Backfill day_stats + equity curve for past days from Coinbase fills and daily closes.
-   * Rolls the current production portfolio backwards: undo each day's fills to recover end-of-day
-   * holdings and USDC, value them at that day's close (USDC pairs, REST fallback for pairs the CLI
-   * doesn't list). Assumes no deposits/withdrawals/transfers in the window.
+   * Sync Coinbase fills for the requested range and refresh fees/trades on already-tracked days.
+   * Equity history is deliberately FORWARD-ONLY: the Coinbase CLI does not expose deposits,
+   * withdrawals or transfers, so rolling current balances backwards fabricates history. Only
+   * real snapshots/day-stats recorded while Autopilot was running are kept.
    */
   async backfillHistory(days = 14): Promise<{ ok: boolean; message: string; data?: any }> {
     try {
@@ -1302,14 +1355,14 @@ export class Bot {
       if (!auth || auth.state !== 'active') return { ok: false, message: 'Coinbase not connected' }
       const d = Math.max(1, Math.min(60, Math.round(Number(days) || 14)))
       const now = new Date()
-      const today = todayUtc()
       const y = now.getUTCFullYear()
       const m = now.getUTCMonth()
       const day = now.getUTCDate()
       const startDate = new Date(Date.UTC(y, m, day - d))
       const startIso = `${startDate.toISOString().slice(0, 10)}T00:00:00Z`
+      const startDay = startIso.slice(0, 10)
 
-      // Fills in range (paginated) — save for cost basis and day fees
+      // Fetch + persist fills (used for cost basis and day fee totals)
       const rawFills = await this.adapter.fillsRange(startIso)
       const allFills = rawFills.map(mapFill).sort((a, b) => (a.time < b.time ? -1 : 1))
       const seen = new Set<string>()
@@ -1320,139 +1373,30 @@ export class Bot {
       })
       this.db.saveFills(fills)
 
-      // Current production balances
-      const bal = await this.adapter.balances()
-      const accounts: any[] = Array.isArray(bal?.accounts) ? bal.accounts : []
-      let usdc = 0
-      const qtyNow = new Map<string, number>()
-      for (const a of accounts) {
-        const avail = Number(a.available_balance?.value || 0)
-        const hold = Number(a.hold?.value || 0)
-        if (a.currency === 'USDC') usdc += avail + hold
-        else if (a.currency !== 'EUR' && a.type !== 'ACCOUNT_TYPE_FIAT' && avail + hold > 0) {
-          qtyNow.set(a.currency, avail + hold)
-        }
-      }
-
-      // Map base currency -> pricing pair (prefer -USDC; fall back to -USD; REST candles handle the rest)
-      const products = await this.market.products()
-      const pairByBase = new Map<string, string>()
-      for (const p of products) {
-        if ((p.product_type || 'SPOT') !== 'SPOT' || p.status !== 'online') continue
-        const base = p.product_id.split('-')[0]
-        if (!pairByBase.has(base)) pairByBase.set(base, p.product_id)
-        if (p.product_id.endsWith('-USDC')) pairByBase.set(base, p.product_id)
-      }
-      const neededBases = new Set<string>([...qtyNow.keys(), ...fills.map((f) => f.productId.split('-')[0])])
-      for (const b of neededBases) {
-        if (!pairByBase.has(b)) pairByBase.set(b, `${b}-USDC`)
-      }
-
-      // Daily close per product keyed by UTC date
-      const closeByProduct = new Map<string, Map<string, number>>()
-      for (const base of neededBases) {
-        const pair = pairByBase.get(base)
-        if (!pair || closeByProduct.has(pair)) continue
-        const candles = await this.market.candles(pair, '1d', { minBars: 20, limit: 300 }).catch(() => [])
-        const byDate = new Map<string, number>()
-        for (const c of candles) byDate.set(new Date(c.start * 1000).toISOString().slice(0, 10), c.close)
-        closeByProduct.set(pair, byDate)
-      }
-      const priceOn = (base: string, date: string): number | null => {
-        const pair = pairByBase.get(base)
-        if (!pair) return null
-        const byDate = closeByProduct.get(pair)
-        if (!byDate || !byDate.size) return null
-        if (byDate.has(date)) return byDate.get(date)!
-        let best: string | null = null
-        for (const k of byDate.keys()) if (k <= date && (best === null || k > best)) best = k
-        return best ? byDate.get(best)! : null
-      }
-
-      // Dates to backfill: startDate .. yesterday (UTC), ascending
-      const dateList: string[] = []
-      for (let i = d; i >= 1; i--) dateList.push(new Date(Date.UTC(y, m, day - i)).toISOString().slice(0, 10))
-      const prevOfStart = prevDayUtc(dateList[0])
-
-      // Group fills by UTC date
-      const fillsByDate = new Map<string, FillRow[]>()
+      // Refresh fees/trades for days that are actually tracked (never create synthetic days).
+      const byDate = new Map<string, FillRow[]>()
       for (const f of fills) {
         const k = f.time.slice(0, 10)
-        const arr = fillsByDate.get(k) || []
+        const arr = byDate.get(k) || []
         arr.push(f)
-        fillsByDate.set(k, arr)
+        byDate.set(k, arr)
+      }
+      for (const row of this.db.listDayStats(180)) {
+        if (row.date < startDay) continue
+        const list = byDate.get(row.date)
+        if (!list) continue
+        const fees = list.reduce((sum, f) => sum + f.commission, 0)
+        this.db.db
+          .prepare('UPDATE day_stats SET fees = ?, trades = ?, updated_at = ? WHERE date = ?')
+          .run(Math.round(fees * 1e6) / 1e6, list.length, new Date().toISOString(), row.date)
       }
 
-      // Roll the portfolio backwards from "now" (end of today) using fills
-      const qty = new Map(qtyNow)
-      let cash = usdc
-      const undoDay = (date: string) => {
-        for (const f of fillsByDate.get(date) || []) {
-          const base = f.productId.split('-')[0]
-          if (f.side === 'BUY') {
-            qty.set(base, (qty.get(base) || 0) - f.size)
-            cash += f.size * f.price + f.commission
-          } else {
-            qty.set(base, (qty.get(base) || 0) + f.size)
-            cash -= f.size * f.price - f.commission
-          }
-        }
-      }
-      const equityOn = (date: string): number => {
-        let eq = cash
-        for (const [base, q] of qty) {
-          if (Math.abs(q) < 1e-12) continue
-          const px = priceOn(base, date)
-          if (px != null) eq += q * px
-        }
-        return eq
-      }
-
-      const equityEnd = new Map<string, number>()
-      const needDates = [...dateList].reverse().concat(prevOfStart) // yesterday..start, prevOfStart
-      let cursorDate = today
-      for (const target of needDates) {
-        undoDay(cursorDate)
-        cursorDate = target
-        equityEnd.set(target, equityOn(target))
-      }
-
-      let written = 0
-      const rows: any[] = []
-      for (const date of dateList) {
-        const end = equityEnd.get(date)
-        const startEq = equityEnd.get(prevDayUtc(date))
-        if (end === undefined || startEq === undefined) continue
-        const pnlNet = end - startEq
-        const pnlPct = startEq > 0 ? (pnlNet / startEq) * 100 : 0
-        const goalUsdc = this.settings.goalType === 'pct' ? (startEq * this.settings.goalValue) / 100 : this.settings.goalValue
-        const status: GoalStatus = goalUsdc > 0 && pnlNet >= goalUsdc ? (pnlNet >= goalUsdc * 1.5 ? 'over' : 'hit') : 'missed'
-        const dayFills = fillsByDate.get(date) || []
-        const fees = dayFills.reduce((s, f) => s + f.commission, 0)
-        this.db.upsertDayStats({
-          date,
-          startEquity: round2(startEq),
-          equity: round2(end),
-          realized: round2(pnlNet),
-          unrealized: 0,
-          fees: Math.round(fees * 1e6) / 1e6,
-          pnlNet: round2(pnlNet),
-          pnlPct: Math.round(pnlPct * 1e4) / 1e4,
-          goalType: this.settings.goalType,
-          goalValue: this.settings.goalValue,
-          goalUsdc: round2(goalUsdc),
-          status,
-          trades: dayFills.length
-        })
-        this.db.addEquitySnapshot(`${date}T23:59:59.000Z`, round2(end))
-        rows.push({ date, startEquity: round2(startEq), equity: round2(end), pnlNet: round2(pnlNet), pnlPct: Math.round(pnlPct * 1e2) / 1e2, status, trades: dayFills.length })
-        written++
-      }
-      const message = `Backfilled ${written} day(s) from ${fills.length} fill(s) (${dateList[0]} → ${dateList[dateList.length - 1]}, close-to-close)`
-      this.logDecision(null, 'history.backfill', message, { days: written, fills: fills.length, rows }, 'production')
+      const tracked = this.db.listDayStats(180).filter((r) => r.date >= startDay)
+      const message = `Synced ${fills.length} fill(s); equity history covers ${tracked.length} tracked day(s) since ${tracked.length ? tracked[tracked.length - 1].date : 'first run'}. Deposits/transfers are not available via the Coinbase CLI, so earlier history is not fabricated.`
+      this.logDecision(null, 'history.backfill', message, { days: d, fills: fills.length, mode: 'fills-only' }, 'production')
       await this.reconcile()
       this.onChange()
-      return { ok: true, message, data: { days: written, fills: fills.length, rows } }
+      return { ok: true, message, data: { fills: fills.length, trackedDays: tracked.length } }
     } catch (e: any) {
       return { ok: false, message: e?.message || String(e) }
     }
@@ -1503,12 +1447,21 @@ export class Bot {
   getState(): DashboardState {
     const history: DayHistoryRow[] = this.db.listDayStats(60)
     const scope = this.accountScope()
+    // Historical equity curve: one real close per tracked day (from forward day stats) + today's
+    // live snapshots. Older intraday snapshots are dropped; no synthetic pre-tracking points.
+    const today = todayUtc()
+    const todayStart = `${today}T00:00:00.000Z`
+    const historyCloses = [...history]
+      .filter((d) => d.date < today && Number.isFinite(d.equity) && d.equity > 0)
+      .sort((a, b) => a.date.localeCompare(b.date))
+      .map((d) => ({ ts: `${d.date}T23:59:59.000Z`, equity: d.equity }))
+    const intraday = this.db.listEquity(5000).filter((p) => p.ts >= todayStart)
     return {
       auth: this.snapshot.auth,
       settings: this.settings,
       day: this.dayState,
       dayHistory: history,
-      equityCurve: this.db.listEquity(5000),
+      equityCurve: [...historyCloses, ...intraday],
       positions: this.snapshot.positions,
       orders: this.snapshot.openOrders,
       candidates: this.candidates,

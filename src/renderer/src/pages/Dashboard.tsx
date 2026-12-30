@@ -262,7 +262,9 @@ export default function Dashboard({ state, refresh }: { state: DashboardState; r
         <Card className="p-4 xl:col-span-2">
           <div className="mb-2 flex items-center justify-between">
             <div className="text-sm font-medium text-slate-200">Equity curve</div>
-            <span className="text-[11px] text-slate-500">snapshot per cycle</span>
+            <span className="text-[11px] text-slate-500" title="Only real tracked data is plotted — Coinbase deposits/transfers are not available via the CLI">
+              tracked since first run · deposits/transfers excluded
+            </span>
           </div>
           <EquityCurve points={state.equityCurve} />
         </Card>
@@ -278,10 +280,10 @@ export default function Dashboard({ state, refresh }: { state: DashboardState; r
               <button
                 onClick={backfill}
                 disabled={backfilling}
-                title="Rebuild past days from Coinbase fills + daily closes (14 days)"
+                title="Sync Coinbase fills to refresh fees/cost basis (14 days). Equity history is only recorded while Autopilot runs."
                 className="flex items-center gap-1 rounded-lg border border-white/10 bg-black/20 px-2 py-1 text-[10px] text-slate-300 transition hover:border-sky-400/30 hover:text-sky-200 disabled:opacity-40"
               >
-                <RefreshCw size={10} className={backfilling ? 'animate-spin' : ''} /> {backfilling ? 'Backfilling…' : 'Backfill'}
+                <RefreshCw size={10} className={backfilling ? 'animate-spin' : ''} /> {backfilling ? 'Syncing…' : 'Sync fills'}
               </button>
             </div>
           </div>

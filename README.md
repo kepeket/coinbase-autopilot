@@ -102,7 +102,7 @@ Autopilot watches the market, turns fee-aware signals into trade proposals, and 
 - Approving re-validates policy limits, cooldown, market regime, mode and expiry, refreshes the quote/preview (re-pricing a stale post-only limit to the live bid) on the backend before executing — and each approval is single-flight locked, even across desktop and phone.
 - Optional **natural-language chat** (via `opencode`) proposes settings changes as inspectable patches; `mode` and `killSwitch` are never LLM-editable.
 - Local **SQLite** stores settings, snapshots, orders, fills, decisions and audit history. Paper and production trails are isolated by account scope.
-- 14-day **history backfill** reconstructs past day stats and the equity curve from Coinbase fills and daily closes.
+- **Forward-only equity history:** day stats and the equity curve are recorded from real live snapshots while Autopilot runs (plus fills sync for fees/cost basis). Because the Coinbase CLI does not expose deposits, withdrawals or transfers, earlier days are never fabricated by rolling current balances backwards.
 
 ### Phone companion
 

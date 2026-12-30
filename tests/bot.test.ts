@@ -538,56 +538,75 @@ describe('dry-run mode and paper resync', () => {
 })
 
 describe('history backfill', () => {
-  it('rolls positions/cash back through today\'s fills and writes past day stats + equity points', async () => {
+  it('syncs fills into tracked days without fabricating pre-tracking equity history', async () => {
     const { db, adapter, bot } = makeBot()
-    const daily = genCandles(260, 86400)
-    const lastClose = Number(daily[daily.length - 1].close.toFixed(6))
-    const prevClose = Number(daily[daily.length - 2].close.toFixed(6))
     const today = new Date().toISOString().slice(0, 10)
     const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10)
-    // current live state after today's BUY: 20 TEST held, 50 USDC free
     adapter.accounts = [
       { currency: 'USDC', available_balance: { value: '50' }, hold: { value: '0' } },
       { currency: 'TEST', available_balance: { value: '20' }, hold: { value: '0' } }
     ]
-    const fillSize = 10
-    const fee = 0.25
     adapter.fillsRangeList = [
       {
         trade_id: 'f-today',
         order_id: 'o1',
         product_id: 'TEST-USDC',
         side: 'BUY',
-        price: String(lastClose),
-        size: String(fillSize),
-        commission: String(fee),
+        price: '1.08',
+        size: '10',
+        commission: '0.25',
         liquidity_indicator: 'MAKER',
         trade_time: `${today}T10:00:00.000Z`
       }
     ]
     bot.updateSettings({ mode: 'dryrun' })
+    await bot.reconcile()
     const res = await bot.backfillHistory(3)
     expect(res.ok).toBe(true)
+    expect(res.message).toMatch(/not fabricated/i)
     const rows = bot.getState().dayHistory
-    const rowY = rows.find((r) => r.date === yesterday)
-    expect(rowY).toBeTruthy()
-    // Undo today's buy -> yesterday: 10 TEST, cash = 50 + 10*lastClose + fee
-    const cashY = 50 + fillSize * lastClose + fee
-    const eqY = cashY + 10 * lastClose
-    expect(rowY!.equity).toBeCloseTo(eqY, 1)
-    expect(rowY!.trades).toBe(0)
-    // day-2 equity: same holdings but valued at the previous day's close
-    const prevDate = new Date(Date.now() - 2 * 86400000).toISOString().slice(0, 10)
-    const rowPrev = rows.find((r) => r.date === prevDate)
-    expect(rowPrev).toBeTruthy()
-    expect(rowPrev!.equity).toBeCloseTo(cashY + 10 * prevClose, 1)
-    // yesterday's pnl = equity change driven by the close move on the held 10 TEST
-    expect(rowY!.pnlNet).toBeCloseTo(10 * (lastClose - prevClose), 1)
-    // equity snapshots written for backfilled days
-    expect(bot.getState().equityCurve.some((p) => p.ts.startsWith(yesterday))).toBe(true)
+    // No synthetic past days/points from rolling current balances backwards.
+    expect(rows.find((r) => r.date === yesterday)).toBeUndefined()
+    expect(bot.getState().equityCurve.some((p) => p.ts.startsWith(yesterday))).toBe(false)
+    // Existing tracked day still receives synced fill fee/trade counts.
+    const todayRow = rows.find((r) => r.date === today)
+    expect(todayRow?.trades).toBe(1)
+    const dbToday = db.db.prepare('SELECT fees FROM day_stats WHERE date = ?').get(today) as { fees: number }
+    expect(dbToday.fees).toBeCloseTo(0.25, 6)
+    expect(db.db.prepare('SELECT COUNT(*) AS n FROM fills').get()).toMatchObject({ n: 1 })
     expect(bot.getState().decisions.some((d) => d.kind === 'history.backfill')).toBe(true)
     db.close()
   }, 30000)
+
+  it('cleans up legacy synthetic backfill days on startup and resets the first real day baseline', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'trader-cleanup-'))
+    const db = new Db(join(dir, 'bot.db'))
+    const iso = (offsetDays: number) => new Date(Date.now() + offsetDays * 86400000).toISOString().slice(0, 10)
+    const fakeDate = iso(-2)
+    const firstReal = iso(-1)
+    const backfillTs = new Date().toISOString()
+    db.addDecision(null, 'history.backfill', 'Backfilled 1 day(s)', { rows: [{ date: fakeDate }] }, 'production')
+    const insertDay = db.db.prepare(
+      `INSERT INTO day_stats (date, start_equity, equity, realized, unrealized, fees, pnl_net, pnl_pct, goal_type, goal_value, goal_usdc, status, trades, updated_at)
+       VALUES (?, ?, ?, ?, 0, 0, ?, ?, 'pct', 6, 3, ?, 0, ?)`
+    )
+    insertDay.run(fakeDate, 50, 55, 5, 5, 10, 'over', backfillTs)
+    insertDay.run(firstReal, 55, 65, 10, 10, 18.18, 'over', new Date(Date.now() - 3600000).toISOString())
+    db.addEquitySnapshot(`${fakeDate}T23:59:59.000Z`, 55)
+    db.addEquitySnapshot(`${firstReal}T12:00:00.000Z`, 60)
+    db.addEquitySnapshot(`${firstReal}T13:00:00.000Z`, 65)
+    db.kvSet('settings', { mode: 'dryrun' })
+    new Bot(db, new FakeAdapter(), () => {})
+    const rows = db.listDayStats(60)
+    expect(rows.find((r) => r.date === fakeDate)).toBeUndefined()
+    const real = rows.find((r) => r.date === firstReal)!
+    expect(real).toBeTruthy()
+    expect(real.startEquity).toBeCloseTo(60, 2) // first real snapshot, not the fake prior close
+    expect(real.equity).toBeCloseTo(65, 2)
+    expect(real.pnlNet).toBeCloseTo(5, 2)
+    expect(db.listEquity(100).some((p) => p.ts.startsWith(fakeDate))).toBe(false)
+    db.close()
+  })
 
   it('filters decision trail and approvals by account scope (paper vs production)', async () => {
     const { db, bot } = makeBot()
@@ -643,23 +662,33 @@ describe('history backfill', () => {
     db.close()
   })
 
-  it('anchors today\'s baseline to yesterday\'s backfilled close (close-to-close consistency)', async () => {
-    const { db, adapter, bot } = makeBot()
-    adapter.accounts = [
-      { currency: 'USDC', available_balance: { value: '50' }, hold: { value: '0' } },
-      { currency: 'TEST', available_balance: { value: '20' }, hold: { value: '0' } }
-    ]
-    bot.updateSettings({ mode: 'dryrun' })
-    const res = await bot.backfillHistory(3)
-    expect(res.ok).toBe(true)
-    const rows = bot.getState().dayHistory
+  it('builds the equity curve from tracked historical closes plus today\'s live snapshots', async () => {
+    const { db, bot } = makeBot()
     const today = new Date().toISOString().slice(0, 10)
     const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10)
-    const yRow = rows.find((r) => r.date === yesterday)!
-    const tRow = rows.find((r) => r.date === today)!
-    expect(tRow.startEquity).toBeCloseTo(yRow.equity, 2)
+    db.upsertDayStats({
+      date: yesterday,
+      startEquity: 190,
+      equity: 200,
+      realized: 10,
+      unrealized: 0,
+      fees: 0,
+      pnlNet: 10,
+      pnlPct: 5.26,
+      goalType: 'pct',
+      goalValue: 6,
+      goalUsdc: 11.4,
+      status: 'hit',
+      trades: 1
+    })
+    db.addEquitySnapshot(`${today}T10:00:00.000Z`, 205)
+    db.addEquitySnapshot(`${today}T11:00:00.000Z`, 207)
+    const curve = bot.getState().equityCurve
+    expect(curve[0]).toEqual({ ts: `${yesterday}T23:59:59.000Z`, equity: 200 })
+    expect(curve.some((p) => p.ts === `${today}T10:00:00.000Z` && p.equity === 205)).toBe(true)
+    expect(curve.some((p) => p.ts === `${today}T11:00:00.000Z` && p.equity === 207)).toBe(true)
     db.close()
-  }, 30000)
+  })
 
   it('backfill returns an error when not connected', async () => {
     const { db, adapter, bot } = makeBot()
