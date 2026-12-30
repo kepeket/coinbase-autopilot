@@ -89,6 +89,8 @@ Autopilot watches the market, turns fee-aware signals into trade proposals, and 
 - **Policy matrix** per action: `auto`, `approval` or `forbidden`.
 - **Risk caps** on positions, % equity per position, order size, daily loss, minimum score and R:R.
 - **Risky equity bucket:** a separate settings group with a capped slice of equity (% of equity) allowed to take high-score, high-ATR, lower-R:R setups; shows bucket size in USDC, deployed exposure and free budget. An optional **auto-approve new orders from this bucket** toggle lets new entries routed through the bucket execute under the entry policy’s `approval` mode without waiting (never bypasses `forbidden`, the bucket cap, position/order caps, cooldown, market risk-off or the daily breaker).
+- **Risk-weighted bucket:** combined high-risk stop-loss risk (mark − stop) may never exceed the combined stop-loss risk of open normal R:R positions, and new risky entries are sized to fit the remaining budget. Normal positions therefore weight the high-risk cap; with none open, risky entries are blocked.
+- **Grouped positions view:** Positions splits holdings into **Normal positions** and **High-risk equity**, showing each group’s stop-loss risk, the weighted risk budget/remaining, and per-card risk.
 - **Daily goal** (default 6% of equity or a fixed USDC amount) measured mark-to-market, net of fees, on a UTC day.
 - **Overdrive** after the goal: tighter trail, smaller new entries and an optional equity floor.
 - **Daily loss breaker:** exits tradable positions to USDC and starts a cooldown instead of writing off the whole day.

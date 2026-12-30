@@ -373,7 +373,7 @@ export default function SettingsPage({ state, refresh }: { state: DashboardState
         <div className="mb-3 flex items-center gap-2 text-sm font-medium text-slate-200">
           <Flame size={15} className="text-orange-400" /> Risky equity bucket
         </div>
-        <div className="mb-3 grid gap-2 sm:grid-cols-3">
+        <div className="mb-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
           <div className="rounded-lg border border-white/[0.06] bg-black/20 p-2.5">
             <div className="text-[10px] uppercase tracking-wide text-slate-500">Bucket size</div>
             <div className="mt-0.5 text-sm font-semibold tabular-nums text-slate-100">{fmtUsd(riskyBucketUsdc)}</div>
@@ -382,12 +382,21 @@ export default function SettingsPage({ state, refresh }: { state: DashboardState
           <div className="rounded-lg border border-white/[0.06] bg-black/20 p-2.5">
             <div className="text-[10px] uppercase tracking-wide text-slate-500">Deployed in bucket</div>
             <div className="mt-0.5 text-sm font-semibold tabular-nums text-amber-200">{fmtUsd(riskyDeployed)}</div>
-            <div className="text-[10px] text-slate-500">{state.positions.filter((p) => p.sleeve === 'highVol').length} open bucket position(s)</div>
+            <div className="text-[10px] text-slate-500">{state.sleeveRisk.highVolCount} open risky position(s)</div>
           </div>
           <div className="rounded-lg border border-white/[0.06] bg-black/20 p-2.5">
             <div className="text-[10px] uppercase tracking-wide text-slate-500">Free bucket</div>
             <div className="mt-0.5 text-sm font-semibold tabular-nums text-emerald-300">{fmtUsd(riskyFree)}</div>
             <div className="text-[10px] text-slate-500">available for new risky entries</div>
+          </div>
+          <div className="rounded-lg border border-white/[0.06] bg-black/20 p-2.5">
+            <div className="text-[10px] uppercase tracking-wide text-slate-500">Weighted stop-risk</div>
+            <div className="mt-0.5 text-sm font-semibold tabular-nums text-orange-200">
+              {fmtUsd(state.sleeveRisk.highVolRiskUsdc)} / {fmtUsd(state.sleeveRisk.highVolRiskBudgetUsdc)}
+            </div>
+            <div className="text-[10px] text-slate-500">
+              budget from {state.sleeveRisk.regularCount} normal position(s) · {fmtUsd(state.sleeveRisk.highVolRiskRemainingUsdc)} free
+            </div>
           </div>
         </div>
         <div className="mb-3 h-1.5 overflow-hidden rounded-full bg-white/[0.06]">
@@ -404,6 +413,7 @@ export default function SettingsPage({ state, refresh }: { state: DashboardState
             <div className="text-xs font-medium text-slate-200">Auto-approve new orders from this bucket</div>
             <div className="mt-0.5 text-[10px] leading-relaxed text-slate-500">
               When “Open new position” is set to <span className="text-amber-300">approval</span>, new entries routed through this bucket execute without waiting in Approvals. They still cannot exceed the bucket, max positions, cooldown, market risk-off gate or order caps; “forbidden” always stays forbidden.
+              {caps.highVolAutoApprove !== true ? <span className="text-amber-300"> Currently OFF — risky entries wait for approval until you enable this.</span> : null}
             </div>
           </div>
           <Toggle checked={caps.highVolAutoApprove === true} onChange={(v) => mut((d) => { d.policy.caps.highVolAutoApprove = v })} />
@@ -413,7 +423,7 @@ export default function SettingsPage({ state, refresh }: { state: DashboardState
           {caps.highVolSharePct > 0
             ? ` Up to ${caps.highVolSharePct}% of equity (${fmtUsd(riskyBucketUsdc)}) may go to candidates scoring ≥ ${caps.highVolScoreMin} with ATR(4h) ≥ ${caps.highVolAtrPct}% and R:R ≥ ${caps.highVolMinRR}.`
             : ' Currently off (0% of equity).'}
-          {' '}Bucket positions stay tagged on the Positions page while open and get the same trailing stop, take-profit and exit protection as any other position.
+          {' '}Risk weight: the bucket’s combined stop-loss risk may never exceed the combined stop-loss risk of open normal R:R positions (a position’s weight is its stop risk). More/larger normal positions unlock more risky risk budget; with no normal positions, risky entries are blocked. Bucket positions stay grouped under “High-risk equity” on the Positions page with the same trailing stop, take-profit and exit protection.
         </div>
       </Card>
 

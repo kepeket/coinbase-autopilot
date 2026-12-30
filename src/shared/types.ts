@@ -181,6 +181,19 @@ export interface PositionView {
   sleeve?: 'highVol' | 'standard'
 }
 
+/** Stop-loss risk weighting between normal R:R positions and the high-risk equity bucket. */
+export interface SleeveRiskSummary {
+  regularCount: number
+  highVolCount: number
+  /** Sum of stop-loss risk (USDC) across open normal positions. */
+  regularRiskUsdc: number
+  /** Sum of stop-loss risk (USDC) across open high-risk positions. */
+  highVolRiskUsdc: number
+  /** High-risk risk budget = normal positions' stop-loss risk. */
+  highVolRiskBudgetUsdc: number
+  highVolRiskRemainingUsdc: number
+}
+
 export interface OrderView {
   orderId: string
   clientOrderId?: string
@@ -343,6 +356,7 @@ export interface DashboardState {
   dayHistory: DayHistoryRow[]
   equityCurve: { ts: string; equity: number }[]
   positions: PositionView[]
+  sleeveRisk: SleeveRiskSummary
   orders: OrderView[]
   candidates: Candidate[]
   approvals: ApprovalView[]

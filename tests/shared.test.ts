@@ -705,17 +705,36 @@ describe('dust positions', () => {
       pendingKeys: new Set<string>(),
       now: Date.now()
     }
-    const out = strategy.build({ ...inputBase, settings: hvSettings })
+    // Risk-parity rule: with zero normal R:R positions there is no high-risk risk budget.
+    expect(strategy.build({ ...inputBase, settings: hvSettings }).intents).toHaveLength(0)
+    const regularPos = {
+      ...real,
+      product: 'SOL-USDC',
+      base: 'SOL',
+      qty: 10,
+      mark: 1,
+      marketValue: 10,
+      stopPrice: 0.9, // $1 stop risk
+      sleeve: 'standard' as const
+    }
+    const out = strategy.build({ ...inputBase, settings: hvSettings, products: productsWithSol, positions: [regularPos] })
     const intent = out.intents.find((i) => i.kind === 'entry.new' && i.product === 'HOME-USDC')
     expect(intent).toBeTruthy()
     expect(intent!.meta?.sleeve).toBe('highVol')
     expect(Number(intent!.params.orderUsdc)).toBeLessThanOrEqual(10) // 10% equity sleeve, not the 50% standard budget
+    // Sized so the risky entry's stop risk cannot exceed the normal position's $1 risk budget.
+    const orderRisk = Number(intent!.params.baseSize) * (Number(intent!.params.limitPrice) - Number(intent!.params.stopTriggerPrice))
+    expect(orderRisk).toBeLessThanOrEqual(1 + 1e-9)
 
     // Sleeve disabled -> the same low-R:R candidate is blocked.
     const offSettings = mergeSettings({
       policy: { ...hvSettings.policy, caps: { ...hvSettings.policy.caps, highVolSharePct: 0 } }
     }) as Settings
-    expect(strategy.build({ ...inputBase, settings: offSettings }).intents).toHaveLength(0)
+    expect(
+      strategy.build({ ...inputBase, settings: offSettings, products: productsWithSol, positions: [regularPos] }).intents.filter(
+        (i) => i.kind === 'entry.new'
+      )
+    ).toHaveLength(0)
 
     // Sleeve already full -> aggressive candidate is blocked.
     const solPos = {
@@ -731,9 +750,37 @@ describe('dust positions', () => {
       ...inputBase,
       settings: hvSettings,
       products: productsWithSol,
-      positions: [solPos]
+      positions: [regularPos, solPos]
     })
     expect(fullOut.intents.filter((i) => i.kind === 'entry.new')).toHaveLength(0)
+
+    // Risk service enforces the same rule on any high-risk entry (even manually approved).
+    const risk = new RiskService()
+    const riskCtx = {
+      settings: hvSettings,
+      fees,
+      usdcAvailable: 100,
+      equity: 100,
+      products: productsWithSol,
+      openOrders: [],
+      positions: [] as PositionView[]
+    }
+    const hvIntent = {
+      kind: 'entry.new' as const,
+      product: 'HOME-USDC',
+      params: { baseSize: 640, limitPrice: 0.0156, takeProfitPrice: 0.016, stopTriggerPrice: 0.015 },
+      reason: 'test',
+      summary: 'test',
+      meta: { sleeve: 'highVol' }
+    }
+    expect(risk.validate(hvIntent, riskCtx).decision).toBe('forbidden')
+    expect(risk.validate(hvIntent, { ...riskCtx, positions: [regularPos] }).decision).toBe('approval')
+    expect(
+      risk.validate(hvIntent, {
+        ...riskCtx,
+        positions: [{ ...regularPos, stopPrice: 0.999 }] // only $0.01 risk budget
+      }).decision
+    ).toBe('forbidden')
   })
 
   it('risk rejects entries during market risk-off', () => {

@@ -6,7 +6,7 @@ import { MarketData } from './services/marketdata'
 import { AnalysisService } from './services/analysis'
 import { StrategyEngine } from './services/strategy'
 import { RiskService } from './services/risk'
-import { isDustPosition } from '../shared/positions'
+import { isDustPosition, summarizeSleeveRisk } from '../shared/positions'
 import { ExecutionService } from './services/execution'
 import { PaperBroker, type PaperPosition } from './services/paper'
 import { LlmService } from './services/llm'
@@ -1423,6 +1423,10 @@ export class Bot {
         ? `Day ${d.date}: pnl ${d.pnlNet.toFixed(2)} USDC (${d.pnlPct.toFixed(2)}%), goal ${d.goalUsdc.toFixed(2)} USDC, status ${d.goalStatus}, overdrive ${d.overdrive}, breakerAlreadyTriggeredEarlierToday=${d.breakerTriggered}${cd.active ? `, cooldown ACTIVE (${cd.minutesRemaining}m remaining: ${cd.reason ?? 'loss'})` : ', cooldown inactive — new entries are allowed'}`
         : 'Day stats unavailable',
       `Positions: ${this.snapshot.positions.length ? this.snapshot.positions.map((p) => `${p.product} qty=${p.qty} mark=${p.mark} stop=${p.stopPrice ?? 'none'} tp=${p.tpPrice ?? 'none'}${p.sleeve === 'highVol' ? ' sleeve=highVol' : ''}`).join(' | ') : 'none'}`,
+      (() => {
+        const sr = summarizeSleeveRisk(this.snapshot.positions, this.snapshot.products)
+        return `Risk weight: normal ${sr.regularCount} pos risk ${sr.regularRiskUsdc.toFixed(2)} USDC; high-risk ${sr.highVolCount} pos risk ${sr.highVolRiskUsdc.toFixed(2)} / budget ${sr.highVolRiskBudgetUsdc.toFixed(2)} USDC (remaining ${sr.highVolRiskRemainingUsdc.toFixed(2)})`
+      })(),
       `Open orders: ${this.snapshot.openOrders.length}`,
       `Market regime: BTC-USDC 1h below EMA50 riskOff=${this.getBotState().marketRiskOff === true}`
     ]
@@ -1476,6 +1480,7 @@ export class Bot {
       dayHistory: history,
       equityCurve,
       positions: this.snapshot.positions,
+      sleeveRisk: summarizeSleeveRisk(this.snapshot.positions, this.snapshot.products),
       orders: this.snapshot.openOrders,
       candidates: this.candidates,
       approvals: this.db.listApprovals(undefined, 60, scope),

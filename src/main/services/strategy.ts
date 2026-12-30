@@ -1,7 +1,7 @@
 import { affordableQty } from '../../shared/fees'
 import { STABLECOINS } from '../../shared/defaults'
 import { ceilToIncrement, floorToIncrement } from '../../shared/money'
-import { isDustPosition } from '../../shared/positions'
+import { isDustPosition, summarizeSleeveRisk } from '../../shared/positions'
 import type { Candidate, DayState, FeeRates, Intent, OrderView, PositionView, ProductInfo, Settings } from '../../shared/types'
 
 export interface StrategyInput {
@@ -143,7 +143,11 @@ export class StrategyEngine {
         .filter((p) => p.qty > 0 && p.sleeve === 'highVol' && !isDustPosition(p, products.get(p.product)))
         .reduce((s, p) => s + (p.mark != null ? p.qty * p.mark : 0), 0)
       const hvRemaining = Math.max(0, (input.equity * hvShare) / 100 - hvExposure)
-      const hvBudget = hvShare > 0 ? capBudget(Math.min(input.usdcAvailable, (input.equity * caps.maxPositionPct) / 100, hvRemaining)) : 0
+      const sleeveRisk = summarizeSleeveRisk(positions, products)
+      // Risk-parity weight: the high-risk bucket may only carry as much stop-loss risk as the
+      // normal R:R positions currently carry together (scales with open normal positions).
+      const hvRiskRemaining = sleeveRisk.highVolRiskRemainingUsdc
+      const hvBudget = hvShare > 0 && hvRiskRemaining > 0 ? capBudget(Math.min(input.usdcAvailable, (input.equity * caps.maxPositionPct) / 100, hvRemaining)) : 0
       for (const c of input.candidates) {
         if (c.score < caps.minScore) break
         if (held.has(c.product) || openBuyProducts.has(c.product)) continue
@@ -166,14 +170,20 @@ export class StrategyEngine {
         const priceInc = prod.price_increment || '0.000001'
         const baseInc = prod.base_increment || '1'
         const entry = floorToIncrement(c.proposal.entry, priceInc)
-        const size = affordableQty(budget, entry, fees.maker, baseInc)
+        const stop = c.proposal.stop
+        let size = affordableQty(budget, entry, fees.maker, baseInc)
+        if (route === 'highVol') {
+          const riskPerUnit = entry - stop
+          if (!(riskPerUnit > 0)) continue
+          const riskMaxSize = floorToIncrement(hvRiskRemaining / riskPerUnit, baseInc)
+          size = Math.min(size, riskMaxSize)
+        }
         const baseMin = Number(prod.base_min_size || baseInc)
         const quoteMin = Number(prod.quote_min_size || 1)
         if (size < baseMin) continue
         if (size * entry < quoteMin) continue
         const notional = size * entry
         const takeProfit = c.proposal.takeProfit
-        const stop = c.proposal.stop
         intents.push({
           kind: 'entry.new',
           product: c.product,

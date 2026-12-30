@@ -77,6 +77,14 @@ function makeState(overrides: Partial<DashboardState> = {}, settingsPatch: Parti
         trailing: { hwm: 1.22, trailPct: 0.08 }
       }
     ],
+    sleeveRisk: {
+      regularCount: 1,
+      highVolCount: 0,
+      regularRiskUsdc: 22,
+      highVolRiskUsdc: 0,
+      highVolRiskBudgetUsdc: 22,
+      highVolRiskRemainingUsdc: 22
+    },
     orders: [],
     candidates: [],
     approvals: [pending, approved],

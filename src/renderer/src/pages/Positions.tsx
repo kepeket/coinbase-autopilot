@@ -1,6 +1,7 @@
 import React, { useState } from 'react'
-import { ShieldAlert, TrendingUp, TrendingDown, X } from 'lucide-react'
-import type { DashboardState } from '../../../shared/types'
+import { ShieldAlert, TrendingUp, TrendingDown, X, Layers, Flame } from 'lucide-react'
+import type { DashboardState, PositionView } from '../../../shared/types'
+import { stopRiskUsdc } from '../../../shared/positions'
 import { Badge, Card, EmptyState, Progress, fmtNum, fmtPct, fmtToken, fmtUsd, timeAgo } from '../ui'
 
 export default function Positions({ state, refresh }: { state: DashboardState; refresh: () => Promise<void> }) {
@@ -25,6 +26,118 @@ export default function Positions({ state, refresh }: { state: DashboardState; r
     }
   }
 
+  const sr = state.sleeveRisk
+  const normal = state.positions.filter((p) => p.sleeve !== 'highVol')
+  const risky = state.positions.filter((p) => p.sleeve === 'highVol')
+
+  const renderCard = (p: PositionView) => {
+    const up = (p.unrealized ?? 0) >= 0
+    const sharePct = totalEquity > 0 ? (p.marketValue / totalEquity) * 100 : 0
+    const risk = stopRiskUsdc(p)
+    const isRisky = p.sleeve === 'highVol'
+    return (
+      <Card key={p.product} className={'relative flex flex-col p-3 ' + (isRisky ? 'border-orange-400/20' : '')}>
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5">
+              <span className="truncate text-sm font-semibold tracking-tight text-white">{p.product}</span>
+              <Badge tone="slate" className="px-1.5 py-0 text-[9px]">
+                {p.base}
+              </Badge>
+              {isRisky ? (
+                <Badge tone="amber" className="px-1.5 py-0 text-[9px]">
+                  risky
+                </Badge>
+              ) : null}
+            </div>
+            <div className="truncate text-[10px] tabular-nums text-slate-500">
+              Qty {fmtToken(p.qty)} · avail {fmtToken(p.available)}
+            </div>
+          </div>
+          <button
+            title={busy === p.product ? 'Closing…' : `Close ${p.product}`}
+            disabled={busy === p.product || state.settings.killSwitch}
+            onClick={() => closePosition(p.product)}
+            className="rounded-md border border-rose-400/20 bg-rose-500/10 p-1 text-rose-300 transition hover:bg-rose-500/20 disabled:opacity-30"
+          >
+            <X size={12} />
+          </button>
+        </div>
+
+        <div className="mt-2 flex items-end justify-between gap-2">
+          <div>
+            <div className="text-[9px] uppercase tracking-widest text-slate-500">Market value</div>
+            <div className="text-base font-semibold leading-tight tabular-nums text-slate-100">{fmtUsd(p.marketValue)}</div>
+          </div>
+          <div className="text-right">
+            <div className={'flex items-center justify-end gap-0.5 text-xs font-semibold tabular-nums ' + (up ? 'text-emerald-400' : 'text-rose-400')}>
+              {up ? <TrendingUp size={12} /> : <TrendingDown size={12} />}
+              {p.unrealized == null ? '—' : (up ? '+' : '') + fmtUsd(p.unrealized)}
+            </div>
+            <div className="text-[10px] tabular-nums text-slate-400">{p.unrealizedPct == null ? '' : fmtPct(p.unrealizedPct)}</div>
+          </div>
+        </div>
+
+        <div className="mt-1.5">
+          <div className="flex items-center justify-between text-[10px]">
+            <span className="text-slate-500">Portfolio share</span>
+            <span className="tabular-nums font-medium text-slate-200">{sharePct.toFixed(1)}%</span>
+          </div>
+          <div className="mt-1">
+            <Progress value={sharePct} tone={isRisky ? 'gold' : sharePct >= 50 ? 'gold' : 'blue'} />
+          </div>
+        </div>
+
+        <div className="mt-1.5 flex items-center justify-between gap-2 text-[10px] text-slate-500">
+          <span className="truncate">
+            Avg <span className="tabular-nums text-slate-300">{p.avgEntry == null ? '—' : fmtNum(p.avgEntry)}</span> · Mark{' '}
+            <span className="tabular-nums text-slate-300">{p.mark == null ? '—' : fmtNum(p.mark)}</span>
+          </span>
+          {p.trailing ? (
+            <span className="shrink-0">
+              HWM <span className="tabular-nums text-slate-400">{fmtNum(p.trailing.hwm)}</span>
+              {p.trailing.trailPct ? ` · ${(p.trailing.trailPct * 100).toFixed(1)}%` : ''}
+            </span>
+          ) : null}
+        </div>
+
+        <div className="mt-2 flex flex-wrap items-center gap-1">
+          {p.stopPrice != null ? (
+            <Badge tone="red" className="px-1.5 py-0 text-[10px]">
+              Stop {fmtNum(p.stopPrice)}
+            </Badge>
+          ) : (
+            <Badge tone="slate" className="px-1.5 py-0 text-[10px]">
+              No stop
+            </Badge>
+          )}
+          {p.stopPrice != null ? (
+            <Badge tone={isRisky ? 'amber' : 'slate'} className="px-1.5 py-0 text-[10px]">
+              Risk {fmtUsd(risk)}
+            </Badge>
+          ) : null}
+          {p.stopLimit != null ? (
+            <Badge tone="amber" className="px-1.5 py-0 text-[10px]">
+              Limit {fmtNum(p.stopLimit)}
+            </Badge>
+          ) : null}
+          {p.tpPrice != null ? (
+            <Badge tone="green" className="px-1.5 py-0 text-[10px]">
+              TP {fmtNum(p.tpPrice)}
+            </Badge>
+          ) : (
+            <Badge tone="slate" className="px-1.5 py-0 text-[10px]">
+              No TP
+            </Badge>
+          )}
+          {p.trailing?.lastMoveAt ? (
+            <span className="ml-auto text-[9px] text-slate-500">moved {timeAgo(new Date(p.trailing.lastMoveAt).toISOString())}</span>
+          ) : null}
+        </div>
+      </Card>
+    )
+  }
+
   return (
     <div className="space-y-4">
       {msg ? <div className="rounded-xl border border-sky-400/20 bg-sky-500/10 px-3 py-2 text-xs text-sky-200">{msg}</div> : null}
@@ -38,105 +151,40 @@ export default function Positions({ state, refresh }: { state: DashboardState; r
               {state.positions.length} open position{state.positions.length === 1 ? '' : 's'} · portfolio share uses total equity{' '}
               <span className="tabular-nums text-slate-400">{fmtUsd(totalEquity)}</span>
             </span>
-            <span>compact grid</span>
+            <span>grouped by risk sleeve</span>
           </div>
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-            {state.positions.map((p) => {
-              const up = (p.unrealized ?? 0) >= 0
-              const sharePct = totalEquity > 0 ? (p.marketValue / totalEquity) * 100 : 0
-              return (
-                <Card key={p.product} className="relative flex flex-col p-3">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5">
-                        <span className="truncate text-sm font-semibold tracking-tight text-white">{p.product}</span>
-                        <Badge tone="slate" className="px-1.5 py-0 text-[9px]">
-                          {p.base}
-                        </Badge>
-                      </div>
-                      <div className="truncate text-[10px] tabular-nums text-slate-500">
-                        Qty {fmtToken(p.qty)} · avail {fmtToken(p.available)}
-                      </div>
-                    </div>
-                    <button
-                      title={busy === p.product ? 'Closing…' : `Close ${p.product}`}
-                      disabled={busy === p.product || state.settings.killSwitch}
-                      onClick={() => closePosition(p.product)}
-                      className="rounded-md border border-rose-400/20 bg-rose-500/10 p-1 text-rose-300 transition hover:bg-rose-500/20 disabled:opacity-30"
-                    >
-                      <X size={12} />
-                    </button>
-                  </div>
 
-                  <div className="mt-2 flex items-end justify-between gap-2">
-                    <div>
-                      <div className="text-[9px] uppercase tracking-widest text-slate-500">Market value</div>
-                      <div className="text-base font-semibold leading-tight tabular-nums text-slate-100">{fmtUsd(p.marketValue)}</div>
-                    </div>
-                    <div className="text-right">
-                      <div className={'flex items-center justify-end gap-0.5 text-xs font-semibold tabular-nums ' + (up ? 'text-emerald-400' : 'text-rose-400')}>
-                        {up ? <TrendingUp size={12} /> : <TrendingDown size={12} />}
-                        {p.unrealized == null ? '—' : (up ? '+' : '') + fmtUsd(p.unrealized)}
-                      </div>
-                      <div className="text-[10px] tabular-nums text-slate-400">{p.unrealizedPct == null ? '' : fmtPct(p.unrealizedPct)}</div>
-                    </div>
-                  </div>
+          {normal.length ? (
+            <section>
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2 px-0.5">
+                <div className="flex items-center gap-2 text-xs font-medium text-slate-200">
+                  <Layers size={14} className="text-sky-400" /> Normal positions
+                  <span className="font-normal text-slate-500">({normal.length})</span>
+                </div>
+                <div className="text-[10px] text-slate-500">
+                  regular R:R · stop risk <span className="tabular-nums text-slate-300">{fmtUsd(sr.regularRiskUsdc)}</span>
+                </div>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">{normal.map(renderCard)}</div>
+            </section>
+          ) : null}
 
-                  <div className="mt-1.5">
-                    <div className="flex items-center justify-between text-[10px]">
-                      <span className="text-slate-500">Portfolio share</span>
-                      <span className="tabular-nums font-medium text-slate-200">{sharePct.toFixed(1)}%</span>
-                    </div>
-                    <div className="mt-1">
-                      <Progress value={sharePct} tone={sharePct >= 50 ? 'gold' : 'blue'} />
-                    </div>
-                  </div>
-
-                  <div className="mt-1.5 flex items-center justify-between gap-2 text-[10px] text-slate-500">
-                    <span className="truncate">
-                      Avg <span className="tabular-nums text-slate-300">{p.avgEntry == null ? '—' : fmtNum(p.avgEntry)}</span> · Mark{' '}
-                      <span className="tabular-nums text-slate-300">{p.mark == null ? '—' : fmtNum(p.mark)}</span>
-                    </span>
-                    {p.trailing ? (
-                      <span className="shrink-0">
-                        HWM <span className="tabular-nums text-slate-400">{fmtNum(p.trailing.hwm)}</span>
-                        {p.trailing.trailPct ? ` · ${(p.trailing.trailPct * 100).toFixed(1)}%` : ''}
-                      </span>
-                    ) : null}
-                  </div>
-
-                  <div className="mt-2 flex flex-wrap items-center gap-1">
-                    {p.stopPrice != null ? (
-                      <Badge tone="red" className="px-1.5 py-0 text-[10px]">
-                        Stop {fmtNum(p.stopPrice)}
-                      </Badge>
-                    ) : (
-                      <Badge tone="slate" className="px-1.5 py-0 text-[10px]">
-                        No stop
-                      </Badge>
-                    )}
-                    {p.stopLimit != null ? (
-                      <Badge tone="amber" className="px-1.5 py-0 text-[10px]">
-                        Limit {fmtNum(p.stopLimit)}
-                      </Badge>
-                    ) : null}
-                    {p.tpPrice != null ? (
-                      <Badge tone="green" className="px-1.5 py-0 text-[10px]">
-                        TP {fmtNum(p.tpPrice)}
-                      </Badge>
-                    ) : (
-                      <Badge tone="slate" className="px-1.5 py-0 text-[10px]">
-                        No TP
-                      </Badge>
-                    )}
-                    {p.trailing?.lastMoveAt ? (
-                      <span className="ml-auto text-[9px] text-slate-500">moved {timeAgo(new Date(p.trailing.lastMoveAt).toISOString())}</span>
-                    ) : null}
-                  </div>
-                </Card>
-              )
-            })}
-          </div>
+          {risky.length ? (
+            <section>
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2 px-0.5">
+                <div className="flex items-center gap-2 text-xs font-medium text-slate-200">
+                  <Flame size={14} className="text-orange-400" /> High-risk equity
+                  <span className="font-normal text-slate-500">({risky.length})</span>
+                </div>
+                <div className="text-[10px] text-slate-500">
+                  stop risk <span className="tabular-nums text-amber-200">{fmtUsd(sr.highVolRiskUsdc)}</span> / budget{' '}
+                  <span className="tabular-nums text-slate-300">{fmtUsd(sr.highVolRiskBudgetUsdc)}</span> · remaining{' '}
+                  <span className="tabular-nums text-emerald-300">{fmtUsd(sr.highVolRiskRemainingUsdc)}</span>
+                </div>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">{risky.map(renderCard)}</div>
+            </section>
+          ) : null}
         </>
       )}
 

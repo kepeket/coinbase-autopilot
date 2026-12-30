@@ -1,7 +1,7 @@
 import { evaluatePolicy } from '../../shared/policy'
 import { STABLECOINS } from '../../shared/defaults'
 import { ceilToIncrement } from '../../shared/money'
-import { isDustPosition } from '../../shared/positions'
+import { isDustPosition, summarizeSleeveRisk } from '../../shared/positions'
 import type { FeeRates, Intent, OrderView, PositionView, ProductInfo, Settings } from '../../shared/types'
 
 export interface RiskContext {
@@ -64,6 +64,15 @@ export class RiskService {
         const orderUsdc = baseSize * limitPrice
         if (orderUsdc < Number(prod.quote_min_size || 1)) return forbid('below minimum notional')
         if (orderUsdc > ctx.usdcAvailable + 1e-6) return forbid('insufficient available USDC')
+        if (intent.kind === 'entry.new' && intent.meta?.sleeve === 'highVol') {
+          const sleeveRisk = summarizeSleeveRisk(ctx.positions, ctx.products)
+          const orderRisk = baseSize * Math.max(0, limitPrice - stop)
+          if (orderRisk > sleeveRisk.highVolRiskRemainingUsdc + 1e-6) {
+            return forbid(
+              `high-risk stop risk ${orderRisk.toFixed(2)} USDC exceeds remaining regular-position risk budget ${sleeveRisk.highVolRiskRemainingUsdc.toFixed(2)} USDC (${sleeveRisk.regularCount} normal position(s))`
+            )
+          }
+        }
         const holding = ctx.positions.find((p) => p.product === product && p.qty > 0)
         const realHolding = holding && !isDustPosition(holding, prod)
         if (intent.kind === 'entry.new') {
