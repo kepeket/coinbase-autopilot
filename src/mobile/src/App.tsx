@@ -16,6 +16,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   Smartphone,
+  Snowflake,
   TrendingDown,
   TrendingUp,
   Wifi,
@@ -251,12 +252,30 @@ function OverviewView({ ov, lastUpdated, onUnpair, refreshing }: { ov: Companion
       </Card>
 
       {ov.cooldown.active ? (
-        <div className="rounded-2xl border border-amber-300/30 bg-amber-400/[0.08] px-3.5 py-3 text-xs leading-relaxed text-amber-100">
-          <div className="flex items-center gap-2 font-semibold text-amber-200">
-            <Clock size={14} /> Cooldown · {ov.cooldown.minutesRemaining ?? 0} min left
+        <div
+          className={
+            'rounded-2xl border px-3.5 py-3 text-xs leading-relaxed ' +
+            (ov.cooldown.manual
+              ? 'border-sky-400/30 bg-sky-500/[0.08] text-sky-100'
+              : 'border-amber-300/30 bg-amber-400/[0.08] text-amber-100')
+          }
+        >
+          <div className={'flex items-center gap-2 font-semibold ' + (ov.cooldown.manual ? 'text-sky-200' : 'text-amber-200')}>
+            {ov.cooldown.manual ? <Snowflake size={14} /> : <Clock size={14} />} {ov.cooldown.manual ? 'Manual cooldown' : 'Cooldown'} ·{' '}
+            {ov.cooldown.minutesRemaining ?? 0} min left
           </div>
-          <div className="mt-1 text-amber-100/85">
-            Cooling down after {ov.cooldown.reason || 'a loss'}{ov.cooldown.product ? ` (${ov.cooldown.product})` : ''}. New entries are paused until <strong>{utcTime(ov.cooldown.until)} UTC</strong>; exits and stops stay active.
+          <div className={'mt-1 ' + (ov.cooldown.manual ? 'text-sky-100/85' : 'text-amber-100/85')}>
+            {ov.cooldown.manual ? (
+              <>
+                New entries are paused until <strong>{utcTime(ov.cooldown.until)} UTC</strong>; trailing stops, take-profits and exits stay active. Cancel it from the desktop sidebar.
+              </>
+            ) : (
+              <>
+                Cooling down after {ov.cooldown.reason || 'a loss'}
+                {ov.cooldown.product ? ` (${ov.cooldown.product})` : ''}. New entries are paused until{' '}
+                <strong>{utcTime(ov.cooldown.until)} UTC</strong>; exits and stops stay active.
+              </>
+            )}
           </div>
         </div>
       ) : null}

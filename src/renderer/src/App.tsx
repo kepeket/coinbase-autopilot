@@ -217,33 +217,35 @@ export default function App() {
             <span>v{appInfo?.version ?? '—'}</span>
             {appInfo?.isDev ? <span className="font-semibold text-amber-300">DEV · live blocked</span> : <span>Production</span>}
           </div>
-          <button
-            onClick={toggleKill}
-            className={
-              'mt-1 flex w-full items-center justify-center gap-1.5 rounded-lg border px-2 py-1.5 text-[11px] font-medium transition ' +
-              (state.settings.killSwitch
-                ? 'border-rose-400/40 bg-rose-500/20 text-rose-200 hover:bg-rose-500/30'
-                : 'border-white/10 bg-black/20 text-slate-300 hover:border-rose-400/30 hover:text-rose-200')
-            }
-          >
-            <Power size={12} /> {state.settings.killSwitch ? 'KILL ON — resume' : 'Kill switch'}
-          </button>
-          <button
-            onClick={toggleManualCooldown}
-            title={
-              state.cooldown?.manual
-                ? 'New entries paused until UTC midnight — ratchets and exits stay active. Click to cancel.'
-                : 'Pause new entries until the end of the UTC day; trailing stops/take-profits stay active.'
-            }
-            className={
-              'flex w-full items-center justify-center gap-1.5 rounded-lg border px-2 py-1.5 text-[11px] font-medium transition ' +
-              (state.cooldown?.manual
-                ? 'border-sky-400/40 bg-sky-500/20 text-sky-200 hover:bg-sky-500/30'
-                : 'border-white/10 bg-black/20 text-slate-300 hover:border-sky-400/30 hover:text-sky-200')
-            }
-          >
-            <Snowflake size={12} /> {state.cooldown?.manual ? 'Cooldown ON — cancel' : 'Cooldown until 00:00 UTC'}
-          </button>
+          <div className="mt-1 grid grid-cols-1 gap-1.5">
+            <button
+              onClick={toggleKill}
+              className={
+                'flex w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border px-2 py-1.5 text-[11px] font-medium transition ' +
+                (state.settings.killSwitch
+                  ? 'border-rose-400/40 bg-rose-500/20 text-rose-200 hover:bg-rose-500/30'
+                  : 'border-white/10 bg-black/20 text-slate-300 hover:border-rose-400/30 hover:text-rose-200')
+              }
+            >
+              <Power size={12} /> {state.settings.killSwitch ? 'KILL ON — resume' : 'Kill switch'}
+            </button>
+            <button
+              onClick={toggleManualCooldown}
+              title={
+                state.cooldown?.manual
+                  ? 'New entries paused until UTC midnight — ratchets and exits stay active. Click to cancel.'
+                  : 'Pause new entries until the end of the UTC day; trailing stops/take-profits stay active.'
+              }
+              className={
+                'flex w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border px-2 py-1.5 text-[11px] font-medium transition ' +
+                (state.cooldown?.manual
+                  ? 'border-sky-400/40 bg-sky-500/20 text-sky-200 hover:bg-sky-500/30'
+                  : 'border-white/10 bg-black/20 text-slate-300 hover:border-sky-400/30 hover:text-sky-200')
+              }
+            >
+              <Snowflake size={12} /> {state.cooldown?.manual ? 'Cooldown ON · cancel' : 'Cooldown · to 00:00 UTC'}
+            </button>
+          </div>
         </div>
       </aside>
 
@@ -269,7 +271,8 @@ export default function App() {
               </div>
             ) : null}
             {state.cooldown?.active ? (
-              <Badge tone="amber" className="border-amber-300/40">
+              <Badge tone={state.cooldown.manual ? 'blue' : 'amber'} className={state.cooldown.manual ? 'border-sky-400/40' : 'border-amber-300/40'}>
+                {state.cooldown.manual ? <Snowflake size={11} /> : null}
                 {state.cooldown.manual ? 'Manual cooldown' : 'Cooldown'} ·{' '}
                 {state.cooldown.minutesRemaining != null && state.cooldown.minutesRemaining >= 60
                   ? `${Math.floor(state.cooldown.minutesRemaining / 60)}h ${state.cooldown.minutesRemaining % 60}m`

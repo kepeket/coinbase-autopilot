@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react'
-import { ArrowUpRight, ArrowDownRight, Target, Activity, CalendarDays, BrainCircuit, Wallet, TrendingUp, RefreshCw, Trophy } from 'lucide-react'
+import { ArrowUpRight, ArrowDownRight, Target, Activity, CalendarDays, BrainCircuit, Wallet, TrendingUp, RefreshCw, Trophy, Snowflake } from 'lucide-react'
 import type { DashboardState } from '../../../shared/types'
 import { computeMonthlyProgress } from '../../../shared/goal'
 import { dayDisplayStatus } from '../../../shared/day'
@@ -83,11 +83,6 @@ export default function Dashboard({ state, refresh }: { state: DashboardState; r
               ) : null}
               {day?.overdrive ? <Badge tone="violet">Overdrive · tighter trail</Badge> : null}
               {day?.breakerTriggered ? <Badge tone="red">Daily loss breaker triggered</Badge> : null}
-              {state.cooldown?.active ? (
-                <Badge tone="amber" className="border-amber-300/45">
-                  Cooldown · {state.cooldown.minutesRemaining}m left · new entries paused
-                </Badge>
-              ) : null}
               {day?.equityFloor != null ? (
                 <span title="Goal target plus estimated taker fee to liquidate open positions">
                   <Badge tone="amber">
@@ -104,13 +99,25 @@ export default function Dashboard({ state, refresh }: { state: DashboardState; r
               Marked in USDC/USD · day rolls at 00:00 UTC (anchored to previous close) · Coinbase UI shows EUR, so FX &amp; local-midnight boundary can differ
             </div>
             {state.cooldown?.active ? (
-              <div className="mt-2 rounded-lg border border-amber-300/25 bg-amber-400/[0.07] px-2.5 py-1.5 text-[11px] leading-snug text-amber-200/90">
-                Cooling down after a loss{state.cooldown.reason ? ` (${state.cooldown.reason}${state.cooldown.product ? ` · ${state.cooldown.product}` : ''})` : ''}: new entries paused until{' '}
-                <strong className="text-amber-100">
-                  {(state.cooldown.until || '').slice(11, 16)} UTC
-                </strong>{' '}
-                ({state.cooldown.minutesRemaining}m left). Trading resumes automatically; exits and stop ratchets stay active.
-              </div>
+              state.cooldown.manual ? (
+                <div className="mt-2 flex items-start gap-2 rounded-lg border border-sky-400/25 bg-sky-500/[0.08] px-2.5 py-1.5 text-[11px] leading-snug text-sky-200/90">
+                  <Snowflake size={13} className="mt-0.5 shrink-0 text-sky-300" />
+                  <span>
+                    <strong className="text-sky-100">Manual cooldown</strong> — new entries paused until{' '}
+                    <strong className="text-sky-100">{(state.cooldown.until || '').slice(11, 16)} UTC</strong>{' '}
+                    ({state.cooldown.minutesRemaining != null && state.cooldown.minutesRemaining >= 60
+                      ? `${Math.floor(state.cooldown.minutesRemaining / 60)}h ${state.cooldown.minutesRemaining % 60}m`
+                      : `${state.cooldown.minutesRemaining ?? 0}m`}{' '}
+                    left). Trailing stops, take-profits and exits stay active; cancel from the sidebar.
+                  </span>
+                </div>
+              ) : (
+                <div className="mt-2 rounded-lg border border-amber-300/25 bg-amber-400/[0.07] px-2.5 py-1.5 text-[11px] leading-snug text-amber-200/90">
+                  Cooldown active{state.cooldown.reason ? ` — ${state.cooldown.reason}${state.cooldown.product ? ` · ${state.cooldown.product}` : ''}` : ' after a loss'}: new entries paused until{' '}
+                  <strong className="text-amber-100">{(state.cooldown.until || '').slice(11, 16)} UTC</strong>{' '}
+                  ({state.cooldown.minutesRemaining}m left). Trading resumes automatically; exits and stop ratchets stay active.
+                </div>
+              )
             ) : null}
           </div>
 

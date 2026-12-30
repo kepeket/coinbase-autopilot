@@ -3,6 +3,12 @@
 All notable changes to **Autopilot — Coinbase Trader** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses semantic versioning.
 
+## [0.9.5] — 2026-12-30
+
+### Fixed
+- Manual cooldown is no longer displayed as a loss cooldown: Desktop Dashboard, header badge and mobile PWA now show distinct **Manual cooldown** copy with snowflake/sky-blue styling, while automatic breaker/floor cooldowns keep the amber styling and “after loss/trigger” wording.
+- Removed duplicated cooldown badge from the Dashboard header; sidebar Kill switch / Cooldown controls now share a clean stacked grid with non-wrapping labels.
+
 ## [0.9.4] — 2026-12-30
 
 ### Added
