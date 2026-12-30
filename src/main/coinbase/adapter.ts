@@ -27,34 +27,46 @@ function kvArgs(params: Record<string, any>): string[] {
   return args
 }
 
+// The Coinbase CLI device session uses rotating refresh tokens. Two concurrent CLI processes can
+// race on a refresh and leave the session in rotation_uncertain/logged_out — queue all CLI calls so
+// only one process touches the session at a time (also prevents monitor/cycle overlap races).
+let cliQueue: Promise<any> = Promise.resolve()
+
 export function runCli(args: string[], timeoutMs = 30000): Promise<any> {
-  return new Promise((resolve, reject) => {
-    execFile(CLI, args, { maxBuffer: 32 * 1024 * 1024, timeout: timeoutMs }, (err, stdout, stderr) => {
-      if (err) {
-        const out = String(stdout || '').trim()
-        let msg = ''
-        try {
-          const parsed = JSON.parse(out)
-          msg = parsed.errorMessage || parsed.message || ''
-        } catch {
-          /* ignore */
+  const execOnce = () =>
+    new Promise((resolve, reject) => {
+      execFile(CLI, args, { maxBuffer: 32 * 1024 * 1024, timeout: timeoutMs }, (err, stdout, stderr) => {
+        if (err) {
+          const out = String(stdout || '').trim()
+          let msg = ''
+          try {
+            const parsed = JSON.parse(out)
+            msg = parsed.errorMessage || parsed.message || ''
+          } catch {
+            /* ignore */
+          }
+          if (!msg) msg = (String(stderr || '') || String(stdout || '') || err.message || 'coinbase cli error').trim().slice(0, 500)
+          reject(new Error(msg))
+          return
         }
-        if (!msg) msg = (String(stderr || '') || String(stdout || '') || err.message || 'coinbase cli error').trim().slice(0, 500)
-        reject(new Error(msg))
-        return
-      }
-      const out = String(stdout || '').trim()
-      if (!out) {
-        resolve(null)
-        return
-      }
-      try {
-        resolve(JSON.parse(out))
-      } catch {
-        resolve(out)
-      }
+        const out = String(stdout || '').trim()
+        if (!out) {
+          resolve(null)
+          return
+        }
+        try {
+          resolve(JSON.parse(out))
+        } catch {
+          resolve(out)
+        }
+      })
     })
-  })
+  const next = cliQueue.then(execOnce, execOnce)
+  cliQueue = next.then(
+    () => undefined,
+    () => undefined
+  )
+  return next
 }
 
 export function normalizeOrder(raw: any): OrderView {
@@ -66,12 +78,16 @@ export function normalizeOrder(raw: any): OrderView {
   // order whose configuration is trigger_bracket_gtc {base_size, limit_price (TP), stop_trigger_price (SL)}.
   const bracket = cfg.trigger_bracket_gtc || null
   const attached = raw?.attached_order_configuration?.trigger_bracket_gtc || bracket || null
+  let type = String(raw.order_type || (bracket ? 'TAKE_PROFIT_STOP_LOSS' : '')).toUpperCase()
+  // Replacement bracket orders may come back as order_type BRACKET; internally bracket exits are
+  // always TAKE_PROFIT_STOP_LOSS so reconcile can associate TP/SL with the position.
+  if (type === 'BRACKET') type = 'TAKE_PROFIT_STOP_LOSS'
   return {
     orderId: String(raw.order_id),
     clientOrderId: raw.client_order_id,
     productId: String(raw.product_id),
     side: String(raw.side),
-    type: String(raw.order_type || (bracket ? 'TAKE_PROFIT_STOP_LOSS' : '')).toUpperCase(),
+    type,
     status: String(raw.status || ''),
     baseSize: Number(limit?.base_size ?? stop?.base_size ?? market?.base_size ?? bracket?.base_size ?? raw.base_size ?? 0),
     limitPrice: limit?.limit_price

@@ -269,6 +269,23 @@ describe('normalizeOrder — active attached bracket', () => {
     expect(o.attached?.takeProfitPrice).toBeCloseTo(0.00372, 8)
     expect(o.attached?.stopTriggerPrice).toBeCloseTo(0.00338, 8)
   })
+  it('normalizes replacement BRACKET orders as TAKE_PROFIT_STOP_LOSS so positions keep TP/SL', () => {
+    const raw = {
+      order_id: 'bracket-1',
+      product_id: 'STRK-USDC',
+      side: 'SELL',
+      order_type: 'BRACKET',
+      status: 'OPEN',
+      order_configuration: {
+        trigger_bracket_gtc: { base_size: '1654.41', limit_price: '0.07042', stop_trigger_price: '0.06411' }
+      }
+    }
+    const o = normalizeOrder(raw)
+    expect(o.type).toBe('TAKE_PROFIT_STOP_LOSS')
+    expect(o.baseSize).toBeCloseTo(1654.41, 6)
+    expect(o.limitPrice).toBeCloseTo(0.07042, 8)
+    expect(o.stopPrice).toBeCloseTo(0.06411, 8)
+  })
   it('still parses stop_limit and limit orders', () => {
     const stop = normalizeOrder({
       order_id: 's',
