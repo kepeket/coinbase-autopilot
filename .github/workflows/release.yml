@@ -51,7 +51,7 @@ jobs:
       - name: Build DMG
         run: |
           VERSION="${{ steps.pkg.outputs.version }}"
-          DMG="dist/Coinbase Trader-${VERSION}-arm64.dmg"
+          DMG="dist/Coinbase.Trader-${VERSION}-arm64.dmg"
           hdiutil create -volname "Coinbase Trader" -srcfolder "dist/mac-arm64/Coinbase Trader.app" -ov -format UDZO "$DMG"
           shasum -a 256 "$DMG" > "${DMG}.sha256"
           ls -lh "$DMG"
@@ -61,8 +61,8 @@ jobs:
         with:
           name: coinbase-trader-${{ steps.pkg.outputs.version }}-arm64-dmg
           path: |
-            dist/Coinbase Trader-*.dmg
-            dist/Coinbase Trader-*.dmg.sha256
+            dist/Coinbase.Trader-*.dmg
+            dist/Coinbase.Trader-*.dmg.sha256
           if-no-files-found: error
 
       - name: Publish GitHub Release (tag pushes only)
@@ -76,7 +76,7 @@ jobs:
             echo "Tag $TAG does not match package.json version v$VERSION" >&2
             exit 1
           fi
-          DMG="dist/Coinbase Trader-${VERSION}-arm64.dmg"
+          DMG="dist/Coinbase.Trader-${VERSION}-arm64.dmg"
           NOTES="dist/release-notes.md"
           awk -v ver="$VERSION" '
             $0 ~ "^## \\[" ver "\\]" {flag=1; next}
