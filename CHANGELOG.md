@@ -3,6 +3,14 @@
 All notable changes to **Autopilot — Coinbase Trader** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses semantic versioning.
 
+## [Unreleased]
+
+### Fixed
+- **Overdrive floor / daily breaker separation:** `breakerDate` (once-per-day daily loss breaker) no longer suppresses overdrive floor breaches later in the day. The floor has its own armed/triggered state and independent trigger.
+- **Protective exits:** exit quantities are floored to the product base increment, untradable/unknown/dust positions are skipped instead of generating rejected exits, and a forbidden exit now marks the protective sequence incomplete.
+- **Floor now includes liquidation fees:** overdrive floor = day goal target + estimated taker fee to market-sell all open positions (rounded up to cents). The floor is armed once equity reaches it; a breach exits tradable positions to USDC and halts new entries for the rest of the UTC day so fees/extra trades can’t pull the day below its target.
+- Manual `exit.toUsdc` approvals no longer mark the daily breaker as triggered; only protective exits do.
+
 ## [0.9.3] — 2026-12-30
 
 ### Added

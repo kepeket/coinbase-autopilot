@@ -88,7 +88,14 @@ export default function Dashboard({ state, refresh }: { state: DashboardState; r
                   Cooldown · {state.cooldown.minutesRemaining}m left · new entries paused
                 </Badge>
               ) : null}
-              {day?.equityFloor != null ? <Badge tone="amber">Floor {fmtUsd(day.equityFloor)}</Badge> : null}
+              {day?.equityFloor != null ? (
+                <span title="Goal target plus estimated taker fee to liquidate open positions">
+                  <Badge tone="amber">
+                    Floor {fmtUsd(day.equityFloor)}
+                    {day.floorTriggered ? ' · triggered' : ''}
+                  </Badge>
+                </span>
+              ) : null}
               <span>
                 {state.settings.goalType === 'pct' ? `${state.settings.goalValue}%` : fmtUsd(state.settings.goalValue)} daily goal → <strong className="text-slate-200">{fmtUsd(day?.goalUsdc ?? 0)}</strong>
               </span>

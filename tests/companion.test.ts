@@ -32,6 +32,8 @@ function makeState(overrides: Partial<DashboardState> = {}, settingsPatch: Parti
     goalStatus: 'missed',
     overdrive: false,
     equityFloor: null,
+    floorArmed: false,
+    floorTriggered: false,
     breakerTriggered: false
   }
   const history: DayHistoryRow[] = [

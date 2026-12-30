@@ -38,7 +38,10 @@ export class StrategyEngine {
     const trailing: StrategyOutput['trailing'] = {}
     const overdrive = day.overdrive
     const breaker = day.pnlPct <= -Math.abs(caps.dailyLossPct) && !day.breakerTriggered
-    const floorBreach = day.equityFloor !== null && day.equity < day.equityFloor && !day.breakerTriggered
+    // Floor is independent of the once-per-day daily-loss breaker: it triggers whenever an armed
+    // floor dips below target + liquidation-fee buffer, and re-arms after recovering above it.
+    const floorBreach =
+      day.equityFloor !== null && day.floorArmed && !day.floorTriggered && day.equity < day.equityFloor
 
     if (settings.killSwitch) {
       return { intents, trailing, overdrive, breaker: false, floorBreach: false }
@@ -47,15 +50,24 @@ export class StrategyEngine {
     // 1. Protective exits: daily loss breaker or overdrive equity floor breach
     if (breaker || floorBreach) {
       for (const p of positions) {
-        // Dust is below exchange minimums and cannot be sold on its own — skip it.
-        if (!(p.qty > 0) || isDustPosition(p, products.get(p.product))) continue
+        const prod = products.get(p.product)
+        // Unknown/untradable products and dust cannot be sold — skip them instead of emitting an
+        // exit that risk validation would reject and leave the protective state half-applied.
+        if (!(p.qty > 0) || !prod || isDustPosition(p, prod)) continue
+        const baseInc = Number(prod.base_increment) || 0
+        const baseSize = baseInc > 0 ? floorToIncrement(p.qty, String(baseInc)) : p.qty
+        const baseMin = Number(prod.base_min_size || baseInc)
+        const quoteMin = Number(prod.quote_min_size || 0)
+        if (!(baseSize > 0)) continue
+        if (baseMin > 0 && baseSize < baseMin - 1e-12) continue
+        if (quoteMin > 0 && p.mark != null && baseSize * p.mark < quoteMin - 1e-12) continue
         intents.push({
           kind: 'exit.toUsdc',
           product: p.product,
-          params: { baseSize: p.qty },
+          params: { baseSize },
           reason: breaker
             ? `Daily loss breaker: day P&L ${day.pnlPct.toFixed(2)}% <= -${Math.abs(caps.dailyLossPct)}%`
-            : `Overdrive floor breached: equity ${day.equity.toFixed(2)} < floor ${(day.equityFloor ?? 0).toFixed(2)}`,
+            : `Overdrive floor breached: equity ${day.equity.toFixed(2)} < floor ${(day.equityFloor ?? 0).toFixed(2)} (incl. liquidation fee)`,
           summary: `Exit ${p.product} to USDC`,
           meta: { breaker, floorBreach }
         })
@@ -124,7 +136,8 @@ export class StrategyEngine {
         !STABLECOINS.has(p.product.split('-')[0]) &&
         !isDustPosition(p, products.get(p.product))
     ).length
-    const coolingDown = (!!input.cooldownUntil && input.now < input.cooldownUntil) || !!input.marketRiskOff
+    const coolingDown =
+      (!!input.cooldownUntil && input.now < input.cooldownUntil) || !!input.marketRiskOff || day.floorTriggered
     if (input.candidates.length && managedCount < caps.maxPositions && !coolingDown) {
       // Dust does not block re-entry in the same product: a fresh entry merges with it.
       const held = new Set(

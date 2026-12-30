@@ -436,13 +436,15 @@ export default function SettingsPage({ state, refresh }: { state: DashboardState
           <NumField label="Trail factor (× normal trail)" value={draft.policy.overdrive.trailFactor} step={0.1} min={0.1} max={1} onChange={(v) => mut((d) => { d.policy.overdrive.trailFactor = v })} />
           <NumField label="New-entry size factor" value={draft.policy.overdrive.sizeFactor} step={0.1} min={0} max={1} onChange={(v) => mut((d) => { d.policy.overdrive.sizeFactor = v })} />
           <div className="flex items-center justify-between rounded-lg border border-white/[0.06] bg-black/20 px-3 py-2 text-xs">
-            <span className="text-slate-300">Protect equity floor (goal level)</span>
+            <span className="text-slate-300">Protect equity floor (goal + sell fee)</span>
             <Toggle checked={draft.policy.overdrive.floorEnabled} onChange={(v) => mut((d) => { d.policy.overdrive.floorEnabled = v })} />
           </div>
         </div>
         <div className="mt-3 text-[11px] leading-relaxed text-slate-500">
           Once the day hits its goal, the bot keeps trading with a tighter trail (×{draft.policy.overdrive.trailFactor}) and smaller new entries (×{draft.policy.overdrive.sizeFactor}).
-          {draft.policy.overdrive.floorEnabled ? ' If equity falls back to the day’s goal level, it exits to USDC and pauses for the day.' : ' No equity floor protection.'}
+          {draft.policy.overdrive.floorEnabled
+            ? ' Floor = day’s goal target + estimated taker fee to market-sell all open positions. If equity falls below it, the bot exits tradable positions to USDC and halts new entries for the rest of the UTC day so fees cannot pull the day below target.'
+            : ' No equity floor protection.'}
         </div>
       </Card>
     </div>

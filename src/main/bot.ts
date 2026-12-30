@@ -793,12 +793,34 @@ export class Bot {
     const feesToday = this.db.feesSince(dayStartIso)
     const tradesToday = this.db.countFillsSince(dayStartIso)
     const bs = this.db.kvGet<any>('bot_state') || {}
-    if (overdrive && this.settings.policy.overdrive.floorEnabled && bs.floorDate !== date) {
+    const floorEnabled = this.settings.policy.overdrive.floorEnabled
+    if (overdrive && floorEnabled && bs.floorDate !== date) {
       bs.floorDate = date
-      bs.floorEquity = startEquity + goalUsdc
+      bs.floorTarget = startEquity + goalUsdc
+      bs.floorEquity = bs.floorTarget
+      bs.floorArmed = false
+      bs.floorTriggered = false
+      delete bs.floorBreachAt
       this.db.kvSet('bot_state', bs)
     }
-    const equityFloor = bs.floorDate === date ? Number(bs.floorEquity) : null
+    // Floor = goal target level + estimated taker fee to liquidate open positions at market.
+    // Legacy/partial state: floorEquity used to be the target level, so migrate it to floorTarget.
+    let equityFloor: number | null = null
+    let floorArmed = false
+    let floorTriggered = false
+    if (bs.floorDate === date) {
+      if (!(Number(bs.floorTarget) > 0)) bs.floorTarget = Number(bs.floorEquity) || startEquity + goalUsdc
+      const floorTarget = Number(bs.floorTarget)
+      const feeBuffer = this.estimatedLiquidationFee()
+      equityFloor = Math.round((floorTarget + feeBuffer) * 100) / 100
+      bs.floorEquity = equityFloor
+      // Arm once equity reaches the fee-inclusive floor. Once triggered, the floor halts new
+      // entries for the rest of the UTC day (to guarantee ending at least at the goal target).
+      floorTriggered = bs.floorTriggered === true
+      if (!floorTriggered && bs.floorArmed !== true && equity >= equityFloor - 1e-9) bs.floorArmed = true
+      floorArmed = !floorTriggered && bs.floorArmed === true
+      this.db.kvSet('bot_state', bs)
+    }
     const breakerTriggered = bs.breakerDate === date
     this.db.upsertDayStats({
       date,
@@ -830,8 +852,18 @@ export class Bot {
       goalStatus,
       overdrive,
       equityFloor,
+      floorArmed,
+      floorTriggered,
       breakerTriggered
     }
+  }
+
+  /** Estimated taker fee (USDC, rounded up to cents) to market-sell all open positions. */
+  private estimatedLiquidationFee(): number {
+    const positionsValue = this.snapshot.positions.reduce((sum, p) => sum + (Number.isFinite(p.marketValue) ? Math.max(0, p.marketValue) : 0), 0)
+    const taker = Math.max(0, Number(this.fees.taker) || 0)
+    if (!(positionsValue > 0) || !(taker > 0)) return 0
+    return Math.ceil(positionsValue * taker * 100) / 100
   }
 
   // ---------------- cycle ----------------
@@ -919,7 +951,9 @@ export class Bot {
           this.logDecision(
             cycleId,
             'protective.trigger',
-            plan.breaker ? `Daily loss breaker triggered (${day.pnlPct.toFixed(2)}%)` : `Overdrive floor breached (equity ${equity.toFixed(2)} < floor ${day.equityFloor})`,
+            plan.breaker
+              ? `Daily loss breaker triggered (${day.pnlPct.toFixed(2)}%)`
+              : `Overdrive floor breached (equity ${equity.toFixed(2)} < fee-inclusive floor ${day.equityFloor}) — exits to USDC and entries halted for the day`,
             { day }
           )
         }
@@ -935,10 +969,12 @@ export class Bot {
             openOrders: this.snapshot.openOrders,
             products: this.snapshot.products,
             cooldownUntil: this.activeCooldownUntil() || undefined,
-            marketRiskOff: regime.riskOff
+            marketRiskOff: regime.riskOff,
+            floorTriggered: day.floorTriggered
           })
           if (risk.decision === 'forbidden') {
             this.logDecision(cycleId, 'intent.forbidden', `${intent.summary || intent.reason} — ${risk.reasons.join('; ')}`, { intent, risk })
+            if (intent.kind === 'exit.toUsdc') allExitsOk = false
             continue
           }
           if (risk.decision === 'approval') {
@@ -1006,9 +1042,22 @@ export class Bot {
 
         if ((plan.breaker || plan.floorBreach) && allExitsOk && !dryRun) {
           const bs = this.db.kvGet<any>('bot_state') || {}
-          bs.breakerDate = day.date
+          if (plan.breaker) bs.breakerDate = day.date
+          if (plan.floorBreach) {
+            bs.floorDate = day.date
+            bs.floorTriggered = true
+            bs.floorArmed = false
+            bs.floorBreachAt = new Date().toISOString()
+          }
           this.db.kvSet('bot_state', bs)
-          this.logDecision(cycleId, 'protective.activated', 'Protective exit complete — cooldown active; new entries resume automatically after cooldown', {})
+          this.logDecision(
+            cycleId,
+            'protective.activated',
+            plan.floorBreach
+              ? `Protective exit complete — overdrive floor (${(day.equityFloor ?? 0).toFixed(2)} incl. fees) triggered; cooldown active`
+              : 'Protective exit complete — daily loss breaker; cooldown active; new entries resume automatically after cooldown',
+            { breaker: !!plan.breaker, floorBreach: !!plan.floorBreach }
+          )
         }
       }
       await this.reconcile()
@@ -1116,7 +1165,8 @@ export class Bot {
       openOrders: this.snapshot.openOrders,
       products: this.snapshot.products,
       cooldownUntil: this.activeCooldownUntil() || undefined,
-      marketRiskOff: regime.riskOff
+      marketRiskOff: regime.riskOff,
+      floorTriggered: this.dayState?.floorTriggered === true
     })
     let intent = a.intent
     let risk = this.risk.validate(intent, riskContext())
@@ -1187,9 +1237,15 @@ export class Bot {
     if (!this.snapshot.paper && intent.kind === 'entry.new' && intent.product) {
       this.noteEntrySleeve(intent.product, intent.meta?.sleeve === 'highVol' ? 'highVol' : 'standard')
     }
-    if (intent.kind === 'exit.toUsdc' && this.dayState) {
+    if (intent.kind === 'exit.toUsdc' && this.dayState && (intent.meta?.breaker || intent.meta?.floorBreach)) {
       const bs = this.db.kvGet<any>('bot_state') || {}
-      bs.breakerDate = this.dayState.date
+      if (intent.meta?.breaker) bs.breakerDate = this.dayState.date
+      if (intent.meta?.floorBreach) {
+        bs.floorDate = this.dayState.date
+        bs.floorTriggered = true
+        bs.floorArmed = false
+        bs.floorBreachAt = new Date().toISOString()
+      }
       this.db.kvSet('bot_state', bs)
     }
     await this.reconcile()
@@ -1420,7 +1476,7 @@ export class Bot {
       `Mode: ${this.settings.mode}; connected=${this.snapshot.connected}; killSwitch=${this.settings.killSwitch}`,
       `Equity: ${this.snapshot.equity.toFixed(2)} USDC; cash available ${this.snapshot.usdc.available.toFixed(2)}; cash on hold ${this.snapshot.usdc.hold.toFixed(2)}`,
       d
-        ? `Day ${d.date}: pnl ${d.pnlNet.toFixed(2)} USDC (${d.pnlPct.toFixed(2)}%), goal ${d.goalUsdc.toFixed(2)} USDC, status ${d.goalStatus}, overdrive ${d.overdrive}, breakerAlreadyTriggeredEarlierToday=${d.breakerTriggered}${cd.active ? `, cooldown ACTIVE (${cd.minutesRemaining}m remaining: ${cd.reason ?? 'loss'})` : ', cooldown inactive — new entries are allowed'}`
+        ? `Day ${d.date}: pnl ${d.pnlNet.toFixed(2)} USDC (${d.pnlPct.toFixed(2)}%), goal ${d.goalUsdc.toFixed(2)} USDC, status ${d.goalStatus}, overdrive ${d.overdrive}, floor=${d.equityFloor ?? 'none'} armed=${d.floorArmed} triggered=${d.floorTriggered}, breakerAlreadyTriggeredEarlierToday=${d.breakerTriggered}${cd.active ? `, cooldown ACTIVE (${cd.minutesRemaining}m remaining: ${cd.reason ?? 'loss'})` : ', cooldown inactive — new entries are allowed'}`
         : 'Day stats unavailable',
       `Positions: ${this.snapshot.positions.length ? this.snapshot.positions.map((p) => `${p.product} qty=${p.qty} mark=${p.mark} stop=${p.stopPrice ?? 'none'} tp=${p.tpPrice ?? 'none'}${p.sleeve === 'highVol' ? ' sleeve=highVol' : ''}`).join(' | ') : 'none'}`,
       (() => {

@@ -520,6 +520,8 @@ describe('dust positions', () => {
     goalStatus: 'missed',
     overdrive: false,
     equityFloor: null,
+    floorArmed: false,
+    floorTriggered: false,
     breakerTriggered: false
   } as DayState
   const candidate = {
@@ -781,6 +783,87 @@ describe('dust positions', () => {
         positions: [{ ...regularPos, stopPrice: 0.999 }] // only $0.01 risk budget
       }).decision
     ).toBe('forbidden')
+  })
+
+  it('overdrive floor breach is independent of the daily breaker, aligns exit size and skips untradable positions', () => {
+    const strategy = new StrategyEngine()
+    const settings = createDefaultSettings() as Settings
+    const pos = {
+      ...real,
+      qty: 100.766,
+      available: 100.766,
+      mark: 0.01564,
+      marketValue: 100.766 * 0.01564,
+      stopPrice: 0.014,
+      sleeve: 'standard' as const
+    } as PositionView
+    const untradable = { ...real, product: 'ICNT-USDC', base: 'ICNT', qty: 7.656 } as PositionView
+    const out = strategy.build({
+      settings,
+      fees,
+      day: {
+        ...day,
+        overdrive: true,
+        equity: 199,
+        equityFloor: 200,
+        floorArmed: true,
+        floorTriggered: false,
+        breakerTriggered: true // daily breaker already fired — floor must still trigger
+      },
+      positions: [pos, untradable],
+      openOrders: [],
+      candidates: [],
+      usdcAvailable: 0,
+      equity: 199,
+      products,
+      pendingKeys: new Set<string>(),
+      now: Date.now()
+    })
+    expect(out.floorBreach).toBe(true)
+    const exits = out.intents.filter((i) => i.kind === 'exit.toUsdc')
+    expect(exits.map((i) => i.product)).toEqual(['HOME-USDC']) // untradable ICNT skipped, not emitted as forbidden
+    expect(exits[0].params.baseSize).toBe(100) // floored to base_increment 1
+
+    // Once the floor has triggered, new entries stay halted for the rest of the day.
+    const halted = strategy.build({
+      settings: { ...settings, policy: { ...settings.policy, caps: { ...settings.policy.caps, maxPositions: 5 } } },
+      fees,
+      day: { ...day, overdrive: true, equityFloor: 200, floorArmed: false, floorTriggered: true },
+      positions: [],
+      openOrders: [],
+      candidates: [candidate],
+      usdcAvailable: 100,
+      equity: 199,
+      products,
+      pendingKeys: new Set<string>(),
+      now: Date.now()
+    })
+    expect(halted.intents.filter((i) => i.kind === 'entry.new')).toHaveLength(0)
+  })
+
+  it('risk forbids new entries once the overdrive floor has triggered', () => {
+    const risk = new RiskService()
+    const intent = {
+      kind: 'entry.new' as const,
+      product: 'HOME-USDC',
+      params: { baseSize: 100, limitPrice: 0.0156, takeProfitPrice: 0.016, stopTriggerPrice: 0.015 },
+      reason: 'test',
+      summary: 'test'
+    }
+    const ctx = {
+      settings: cappedSettings,
+      fees,
+      usdcAvailable: 100,
+      equity: 200,
+      products,
+      openOrders: [],
+      positions: [],
+      floorTriggered: true
+    }
+    expect(risk.validate(intent, ctx)).toMatchObject({
+      decision: 'forbidden',
+      reasons: expect.arrayContaining(['overdrive floor triggered — trading paused for the rest of the day'])
+    })
   })
 
   it('risk rejects entries during market risk-off', () => {

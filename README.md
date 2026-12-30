@@ -92,7 +92,7 @@ Autopilot watches the market, turns fee-aware signals into trade proposals, and 
 - **Risk-weighted bucket:** combined high-risk stop-loss risk (mark − stop) may never exceed the combined stop-loss risk of open normal R:R positions, and new risky entries are sized to fit the remaining budget. Normal positions therefore weight the high-risk cap; with none open, risky entries are blocked.
 - **Grouped positions view:** Positions splits holdings into **Normal positions** and **High-risk equity**, showing each group’s stop-loss risk, the weighted risk budget/remaining, and per-card risk.
 - **Daily goal** (default 6% of equity or a fixed USDC amount) measured mark-to-market, net of fees, on a UTC day.
-- **Overdrive** after the goal: tighter trail, smaller new entries and an optional equity floor.
+- **Overdrive** after the goal: tighter trail, smaller new entries and an optional equity floor. The floor is the day’s goal target **plus the estimated taker fee to liquidate all open positions**; a breach exits tradable positions to USDC and halts new entries for the rest of the UTC day.
 - **Daily loss breaker:** exits tradable positions to USDC and starts a cooldown instead of writing off the whole day.
 - **Market risk-off gate:** pauses new entries/adds while BTC-USDC trades below its 1h EMA50; entries resume automatically when it reclaims it. Ordinary stop-loss fills no longer trigger a trade-level cooldown — the breaker/floor cooldown remains.
 - **Monthly compound tracker:** calendar-month pace, surplus/deficit versus plan, and how prior over-performance offsets missed days.

@@ -334,6 +334,52 @@ describe('cooldowns and market regime', () => {
     db.close()
   }, 30000)
 
+  it('overdrive floor includes the estimated market-sell fee buffer', async () => {
+    const { db, adapter, bot } = makeBot()
+    const today = new Date().toISOString().slice(0, 10)
+    const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10)
+    db.upsertDayStats({
+      date: yesterday,
+      startEquity: 800,
+      equity: 800,
+      realized: 0,
+      unrealized: 0,
+      fees: 0,
+      pnlNet: 0,
+      pnlPct: 0,
+      goalType: 'pct',
+      goalValue: 6,
+      goalUsdc: 48,
+      status: 'missed',
+      trades: 0
+    })
+    adapter.bid = 1
+    adapter.ask = 1.001
+    adapter.accounts = [
+      { currency: 'USDC', available_balance: { value: '900' }, hold: { value: '0' } },
+      { currency: 'TEST', available_balance: { value: '20' }, hold: { value: '0' } }
+    ]
+    bot.updateSettings({ mode: 'dryrun', goalType: 'pct', goalValue: 6 })
+    bot.invalidateQuotes()
+    await bot.reconcile()
+    const d1 = bot.getState().day!
+    expect(d1.overdrive).toBe(true)
+    // Target = 800 + 6% (48) = 848; fee buffer = 20 TEST × $1 × 0.5% taker = $0.10.
+    expect(d1.equityFloor).toBeCloseTo(848.1, 2)
+    expect(d1.floorArmed).toBe(true)
+    expect(d1.floorTriggered).toBe(false)
+    // With no positions the fee buffer disappears, floor returns to the target level, and the
+    // floor stays armed so a dip can trigger it.
+    adapter.accounts = [{ currency: 'USDC', available_balance: { value: '840' }, hold: { value: '0' } }]
+    await bot.reconcile()
+    const d2 = bot.getState().day!
+    expect(d2.equity).toBeCloseTo(840, 2)
+    expect(d2.equityFloor).toBeCloseTo(848, 2)
+    expect(d2.floorArmed).toBe(true)
+    expect(d2.floorTriggered).toBe(false)
+    db.close()
+  }, 30000)
+
   it('live stop-loss and take-profit fills do not start a cooldown', async () => {
     for (const tp of [false, true]) {
       const b = makeBot()

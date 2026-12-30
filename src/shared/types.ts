@@ -243,7 +243,13 @@ export interface DayState {
   goalUsdc: number
   goalStatus: GoalStatus
   overdrive: boolean
+  /** Overdrive floor = day goal target + estimated taker fee to liquidate open positions. */
   equityFloor: number | null
+  /** Floor is armed (equity reached the fee-inclusive floor) and eligible to trigger on a dip. */
+  floorArmed: boolean
+  /** Floor already triggered this breach episode; re-arms after equity recovers above the floor. */
+  floorTriggered: boolean
+  /** Daily loss breaker already fired today (once per UTC day). */
   breakerTriggered: boolean
 }
 

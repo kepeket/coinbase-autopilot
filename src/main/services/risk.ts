@@ -16,6 +16,8 @@ export interface RiskContext {
   cooldownUntil?: number
   /** overall market risk-off (BTC below 1h EMA50): blocks new entries/adds */
   marketRiskOff?: boolean
+  /** overdrive floor already triggered today: entries/adds paused until next UTC day */
+  floorTriggered?: boolean
 }
 
 export interface RiskResult {
@@ -47,6 +49,7 @@ export class RiskService {
           return forbid(`cooldown active until ${new Date(ctx.cooldownUntil).toISOString().slice(11, 16)} UTC`)
         }
         if (ctx.marketRiskOff) return forbid('market risk-off: BTC-USDC below its 1h EMA50')
+        if (ctx.floorTriggered) return forbid('overdrive floor triggered — trading paused for the rest of the day')
         const prod = ctx.products.get(product)
         if (!prod) return forbid(`unknown product ${product}`)
         const priceInc = Number(prod.price_increment)
