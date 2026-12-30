@@ -227,6 +227,8 @@ export interface CooldownState {
   reason?: string
   product?: string
   lossUsdc?: number
+  /** True while a manual cooldown (until next UTC midnight) is set. */
+  manual?: boolean
 }
 
 export interface DayState {

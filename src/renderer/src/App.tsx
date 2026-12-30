@@ -10,6 +10,7 @@ import {
   Settings as SettingsIcon,
   ShieldCheck,
   Smartphone,
+  Snowflake,
   Sparkles,
   TrendingUp,
   Wallet,
@@ -125,6 +126,19 @@ export default function App() {
     setState(s)
   }
 
+  async function toggleManualCooldown() {
+    if (!state) return
+    const active = state.cooldown?.manual === true
+    if (active) {
+      const ok = window.confirm(
+        'Cancel the manual cooldown?\n\nNew entries and adds will be allowed again immediately. Trailing stops, take-profits and exits keep running as usual.'
+      )
+      if (!ok) return
+    }
+    const s = await window.api.bot.manualCooldown(!active)
+    setState(s)
+  }
+
   if (!state) {
     return (
       <div className="flex h-full items-center justify-center">
@@ -214,6 +228,22 @@ export default function App() {
           >
             <Power size={12} /> {state.settings.killSwitch ? 'KILL ON — resume' : 'Kill switch'}
           </button>
+          <button
+            onClick={toggleManualCooldown}
+            title={
+              state.cooldown?.manual
+                ? 'New entries paused until UTC midnight — ratchets and exits stay active. Click to cancel.'
+                : 'Pause new entries until the end of the UTC day; trailing stops/take-profits stay active.'
+            }
+            className={
+              'flex w-full items-center justify-center gap-1.5 rounded-lg border px-2 py-1.5 text-[11px] font-medium transition ' +
+              (state.cooldown?.manual
+                ? 'border-sky-400/40 bg-sky-500/20 text-sky-200 hover:bg-sky-500/30'
+                : 'border-white/10 bg-black/20 text-slate-300 hover:border-sky-400/30 hover:text-sky-200')
+            }
+          >
+            <Snowflake size={12} /> {state.cooldown?.manual ? 'Cooldown ON — cancel' : 'Cooldown until 00:00 UTC'}
+          </button>
         </div>
       </aside>
 
@@ -240,7 +270,10 @@ export default function App() {
             ) : null}
             {state.cooldown?.active ? (
               <Badge tone="amber" className="border-amber-300/40">
-                Cooldown · {state.cooldown.minutesRemaining}m
+                {state.cooldown.manual ? 'Manual cooldown' : 'Cooldown'} ·{' '}
+                {state.cooldown.minutesRemaining != null && state.cooldown.minutesRemaining >= 60
+                  ? `${Math.floor(state.cooldown.minutesRemaining / 60)}h ${state.cooldown.minutesRemaining % 60}m`
+                  : `${state.cooldown.minutesRemaining ?? 0}m`}
               </Badge>
             ) : null}
             {state.settings.mode === 'dryrun' ? <Badge tone="blue">Dry-run · production data, no actions</Badge> : null}

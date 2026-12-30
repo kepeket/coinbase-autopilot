@@ -3,7 +3,10 @@
 All notable changes to **Autopilot — Coinbase Trader** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses semantic versioning.
 
-## [Unreleased]
+## [0.9.4] — 2026-12-30
+
+### Added
+- **Manual Cooldown button** (sidebar): pauses new entries/adds until the next UTC midnight, keeps trailing stop/take-profit ratchets and exits active, auto-resets at UTC day rollover, and can be cancelled early with a confirmation window.
 
 ### Fixed
 - **Overdrive floor / daily breaker separation:** `breakerDate` (once-per-day daily loss breaker) no longer suppresses overdrive floor breaches later in the day. The floor has its own armed/triggered state and independent trigger.

@@ -377,27 +377,94 @@ export class Bot {
     return this.db.kvGet<Record<string, any>>('bot_state') || {}
   }
 
-  private activeCooldownUntil(now = Date.now()): number {
+  private autoCooldownUntil(now = Date.now()): number {
     const mins = Math.max(0, Number(this.settings.policy.caps.cooldownMinutes) || 0)
     if (mins <= 0) return 0
     const until = Number(this.getBotState().cooldownUntil || 0)
     return Number.isFinite(until) && until > now ? until : 0
   }
 
+  /** Manual cooldown lasts until the next UTC midnight (or until cancelled). */
+  private manualCooldownUntil(now = Date.now()): number {
+    const bs = this.getBotState()
+    if (bs.manualCooldownDate !== todayUtc()) return 0
+    const until = Number(bs.manualCooldownUntil || 0)
+    return Number.isFinite(until) && until > now ? until : 0
+  }
+
+  private activeCooldownUntil(now = Date.now()): number {
+    return Math.max(this.autoCooldownUntil(now), this.manualCooldownUntil(now))
+  }
+
   cooldownStatus(): CooldownState {
     const now = Date.now()
     const bs = this.getBotState()
-    const until = this.activeCooldownUntil(now)
+    const autoUntil = this.autoCooldownUntil(now)
+    const manualUntil = this.manualCooldownUntil(now)
+    const until = Math.max(autoUntil, manualUntil)
     if (!until) return { active: false }
+    const manual = manualUntil > 0
+    const useManualReason = manual && manualUntil >= autoUntil
     const loss = bs.cooldownLossUsdc
     return {
       active: true,
       until: new Date(until).toISOString(),
       minutesRemaining: Math.max(1, Math.ceil((until - now) / 60_000)),
-      reason: typeof bs.cooldownReason === 'string' ? bs.cooldownReason : undefined,
-      product: typeof bs.cooldownProduct === 'string' ? bs.cooldownProduct : undefined,
-      lossUsdc: loss !== null && loss !== undefined && Number.isFinite(Number(loss)) ? Number(loss) : undefined
+      reason: useManualReason ? 'manual cooldown' : typeof bs.cooldownReason === 'string' ? bs.cooldownReason : undefined,
+      product: useManualReason ? undefined : typeof bs.cooldownProduct === 'string' ? bs.cooldownProduct : undefined,
+      lossUsdc: useManualReason
+        ? undefined
+        : loss !== null && loss !== undefined && Number.isFinite(Number(loss))
+          ? Number(loss)
+          : undefined,
+      manual
     }
+  }
+
+  /** Pause entries/adds until the next UTC midnight; trailing ratchets, TPs and exits stay active. */
+  startManualCooldown(now = Date.now()): CooldownState {
+    if (this.manualCooldownUntil(now)) return this.cooldownStatus()
+    const d = new Date(now)
+    const nextMidnight = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1)
+    const bs = this.getBotState()
+    bs.manualCooldownDate = todayUtc()
+    bs.manualCooldownUntil = nextMidnight
+    bs.manualCooldownSetAt = now
+    this.db.kvSet('bot_state', bs)
+    this.logDecision(
+      null,
+      'cooldown.start',
+      `Manual cooldown — new entries paused until ${new Date(nextMidnight).toISOString().slice(0, 16).replace('T', ' ')} UTC (ratchets/exits stay active)`,
+      { until: nextMidnight, manual: true, reason: 'manual cooldown' }
+    )
+    this.onChange()
+    return this.cooldownStatus()
+  }
+
+  /** Cancel a manual cooldown early (UI asks for confirmation first). */
+  cancelManualCooldown(): CooldownState {
+    const bs = this.getBotState()
+    if (bs.manualCooldownDate !== undefined || bs.manualCooldownUntil !== undefined || bs.manualCooldownSetAt !== undefined) {
+      delete bs.manualCooldownDate
+      delete bs.manualCooldownUntil
+      delete bs.manualCooldownSetAt
+      this.db.kvSet('bot_state', bs)
+      this.logDecision(null, 'cooldown.end', 'Manual cooldown cancelled — new entries allowed again', { manual: true })
+      this.onChange()
+    }
+    return this.cooldownStatus()
+  }
+
+  private checkManualCooldownExpiry(): void {
+    const bs = this.getBotState()
+    if (bs.manualCooldownDate === undefined && bs.manualCooldownUntil === undefined) return
+    const expired = bs.manualCooldownDate !== todayUtc() || Number(bs.manualCooldownUntil || 0) <= Date.now()
+    if (!expired) return
+    delete bs.manualCooldownDate
+    delete bs.manualCooldownUntil
+    delete bs.manualCooldownSetAt
+    this.db.kvSet('bot_state', bs)
+    this.logDecision(null, 'cooldown.end', 'Manual cooldown ended at UTC day rollover — new entries allowed again', { manual: true })
   }
 
   /** Pause new entries/adds after the daily breaker / overdrive floor breach; exits and stops keep working. */
@@ -533,6 +600,7 @@ export class Bot {
       this.updateSettings({ mode: 'dryrun' })
     }
     this.checkCooldownExpiry()
+    this.checkManualCooldownExpiry()
     const auth = await this.adapter.authStatus()
     const connected = !!auth && auth.state === 'active'
     if (!connected) {

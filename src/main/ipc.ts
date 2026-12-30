@@ -87,6 +87,14 @@ export function registerIpc(opts: {
     })
   )
   ipcMain.handle(
+    'bot:manualCooldown',
+    wrap((_e: any, active: boolean) => {
+      if (active) bot.startManualCooldown()
+      else bot.cancelManualCooldown()
+      return bot.getState()
+    })
+  )
+  ipcMain.handle(
     'bot:backfillHistory',
     wrap(async (_e: any, days: number) => {
       const result = await bot.backfillHistory(Number(days) || 14)

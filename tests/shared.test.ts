@@ -785,6 +785,47 @@ describe('dust positions', () => {
     ).toBe('forbidden')
   })
 
+  it('cooldown blocks new entries while stop and take-profit ratchets continue', () => {
+    const strategy = new StrategyEngine()
+    const settings = mergeSettings({
+      policy: {
+        ...createDefaultPolicy(),
+        caps: { ...createDefaultPolicy().caps, minRiskReward: 0.4, minScore: 50, maxPositions: 5, trailThrottleSec: 0 }
+      }
+    }) as Settings
+    const products2 = new Map(products)
+    products2.set('SOL-USDC', { ...product, product_id: 'SOL-USDC' })
+    const pos = {
+      ...real,
+      product: 'SOL-USDC',
+      base: 'SOL',
+      qty: 100,
+      avgEntry: 1,
+      mark: 1.015,
+      marketValue: 101.5,
+      stopPrice: 0.8,
+      tpPrice: 1.02,
+      trailing: { hwm: 1.0, trailPct: 0.08 }
+    } as PositionView
+    const out = strategy.build({
+      settings,
+      fees,
+      day,
+      positions: [pos],
+      openOrders: [],
+      candidates: [candidate],
+      usdcAvailable: 100,
+      equity: 200,
+      products: products2,
+      pendingKeys: new Set<string>(),
+      cooldownUntil: Date.now() + 3_600_000,
+      now: Date.now()
+    })
+    expect(out.intents.some((i) => i.kind === 'entry.new')).toBe(false)
+    expect(out.intents.some((i) => i.kind === 'stop.ratchet')).toBe(true)
+    expect(out.intents.some((i) => i.kind === 'tp.set')).toBe(true)
+  })
+
   it('overdrive floor breach is independent of the daily breaker, aligns exit size and skips untradable positions', () => {
     const strategy = new StrategyEngine()
     const settings = createDefaultSettings() as Settings

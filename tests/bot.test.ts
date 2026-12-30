@@ -380,6 +380,35 @@ describe('cooldowns and market regime', () => {
     db.close()
   }, 30000)
 
+  it('manual cooldown pauses entries until UTC midnight, can be cancelled, and clears on rollover', async () => {
+    const { db, bot } = makeBot()
+    await bot.reconcile()
+    bot.startManualCooldown()
+    const now = new Date()
+    const midnight = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1)
+    const cd = bot.getState().cooldown
+    expect(cd).toMatchObject({ active: true, manual: true, reason: 'manual cooldown' })
+    expect(Date.parse(cd.until!)).toBe(midnight)
+    await bot.runCycle()
+    expect(bot.getState().approvals.filter((a) => a.status === 'pending')).toHaveLength(0)
+
+    // Cancel with explicit action -> entries allowed again immediately.
+    bot.cancelManualCooldown()
+    expect(bot.getState().cooldown.active).toBe(false)
+    await bot.runCycle()
+    expect(bot.getState().approvals.filter((a) => a.status === 'pending')).toHaveLength(1)
+
+    // UTC day rollover clears the manual cooldown automatically.
+    bot.startManualCooldown()
+    const bs = db.kvGet<any>('bot_state')
+    bs.manualCooldownDate = '2026-12-29'
+    db.kvSet('bot_state', bs)
+    expect(bot.getState().cooldown.manual).not.toBe(true)
+    await bot.reconcile()
+    expect(db.kvGet<any>('bot_state').manualCooldownDate).toBeUndefined()
+    db.close()
+  }, 30000)
+
   it('live stop-loss and take-profit fills do not start a cooldown', async () => {
     for (const tp of [false, true]) {
       const b = makeBot()

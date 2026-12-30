@@ -24,6 +24,7 @@ const api = {
     refreshCandidates: () => ipcRenderer.invoke('bot:refreshCandidates'),
     resetPaper: (cash: number) => ipcRenderer.invoke('bot:resetPaper', cash),
     syncPaper: () => ipcRenderer.invoke('bot:syncPaper'),
+    manualCooldown: (active: boolean) => ipcRenderer.invoke('bot:manualCooldown', Boolean(active)),
     backfillHistory: (days: number) => ipcRenderer.invoke('bot:backfillHistory', days)
   },
   settings: {

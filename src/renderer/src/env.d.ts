@@ -25,6 +25,7 @@ export interface AppApi {
     refreshCandidates(): Promise<DashboardState>
     resetPaper(cash: number): Promise<DashboardState>
     syncPaper(): Promise<{ ok: boolean; message: string; state?: DashboardState }>
+    manualCooldown(active: boolean): Promise<DashboardState>
     backfillHistory(days: number): Promise<{ ok: boolean; message: string; state?: DashboardState }>
   }
   settings: { update(patch: any): Promise<DashboardState> }

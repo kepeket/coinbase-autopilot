@@ -95,6 +95,7 @@ Autopilot watches the market, turns fee-aware signals into trade proposals, and 
 - **Overdrive** after the goal: tighter trail, smaller new entries and an optional equity floor. The floor is the day’s goal target **plus the estimated taker fee to liquidate all open positions**; a breach exits tradable positions to USDC and halts new entries for the rest of the UTC day.
 - **Daily loss breaker:** exits tradable positions to USDC and starts a cooldown instead of writing off the whole day.
 - **Market risk-off gate:** pauses new entries/adds while BTC-USDC trades below its 1h EMA50; entries resume automatically when it reclaims it. Ordinary stop-loss fills no longer trigger a trade-level cooldown — the breaker/floor cooldown remains.
+- **Manual Cooldown button:** pauses new entries/adds until the next UTC midnight, keeps trailing stops/take-profits and exits active, auto-resets at UTC rollover, and can be cancelled early (with confirmation).
 - **Monthly compound tracker:** calendar-month pace, surplus/deficit versus plan, and how prior over-performance offsets missed days.
 
 ### Approvals, assistant & audit
