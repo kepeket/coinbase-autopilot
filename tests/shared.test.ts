@@ -8,6 +8,10 @@ import { sanitizeSettingsPatch } from '../src/main/services/llm'
 import { Db } from '../src/main/db'
 import { normalizeOrder } from '../src/main/coinbase/adapter'
 import { dayDisplayStatus } from '../src/shared/day'
+import { isDustPosition } from '../src/shared/positions'
+import { StrategyEngine } from '../src/main/services/strategy'
+import { RiskService } from '../src/main/services/risk'
+import type { Candidate, DayState, PositionView, ProductInfo, Settings } from '../src/shared/types'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -427,6 +431,143 @@ describe('monthly compound goal tracker', () => {
     expect(p.dailyRatePct).toBeCloseTo(4, 8) // 12 / 300
     expect(p.targetEquity).toBeCloseTo(300 * Math.pow(1.04, 31), 6)
     expect(p.onTrack).toBe(true)
+  })
+})
+
+describe('dust positions', () => {
+  const product = {
+    product_id: 'HOME-USDC',
+    price: '0.01564',
+    price_increment: '0.0000001',
+    base_increment: '1',
+    base_min_size: '1',
+    quote_min_size: '1',
+    status: 'online',
+    product_type: 'SPOT'
+  } as ProductInfo
+  const products = new Map<string, ProductInfo>([['HOME-USDC', product]])
+  const dust = {
+    product: 'HOME-USDC',
+    base: 'HOME',
+    qty: 0.766,
+    available: 0.766,
+    avgEntry: null,
+    mark: 0.01564,
+    marketValue: 0.012,
+    unrealized: null,
+    unrealizedPct: null
+  } as PositionView
+  const real = { ...dust, qty: 100, available: 100, marketValue: 1.564 } as PositionView
+  const fees = { maker: 0.0025, taker: 0.005, tier: 'Intro' }
+  const day = {
+    date: '2026-12-30',
+    startEquity: 200,
+    equity: 200,
+    realized: 0,
+    unrealized: 0,
+    fees: 0,
+    pnlNet: 0,
+    pnlPct: 0,
+    goalType: 'pct',
+    goalValue: 6,
+    goalUsdc: 12,
+    goalStatus: 'missed',
+    overdrive: false,
+    equityFloor: null,
+    breakerTriggered: false
+  } as DayState
+  const candidate = {
+    product: 'HOME-USDC',
+    price: 0.01564,
+    pct24: 10,
+    volUsd: 5_000_000,
+    spreadBps: 0,
+    score: 80,
+    flags: [],
+    metrics: {},
+    proposal: {
+      entry: 0.0156,
+      stop: 0.015,
+      stopLimit: 0.0148,
+      takeProfit: 0.016,
+      targetNetPct: 2,
+      grossNeededPct: 2.5,
+      riskReward: 0.5,
+      stopRiskPct: 3.8
+    },
+    reasons: ['test']
+  } as unknown as Candidate
+  const cappedSettings = mergeSettings({
+    policy: {
+      ...createDefaultPolicy(),
+      caps: { ...createDefaultPolicy().caps, minRiskReward: 0.4, maxPositions: 1 }
+    }
+  }) as Settings
+
+  it('classifies below-minimum base size and below-minimum notional as dust', () => {
+    expect(isDustPosition(dust, product)).toBe(true)
+    expect(isDustPosition({ qty: 0.5, mark: 20 }, product)).toBe(true) // qty < base_min_size
+    expect(isDustPosition({ qty: 5, mark: 0.1 }, product)).toBe(true) // value $0.50 < quote_min $1
+    expect(isDustPosition(real, product)).toBe(false)
+    expect(isDustPosition(dust, null)).toBe(false) // unknown product: untradable, not dust logic
+    expect(isDustPosition({ ...dust, qty: 0 }, product)).toBe(true)
+  })
+
+  it('strategy ignores dust for held-products and the position cap, allowing a fresh entry', () => {
+    const strategy = new StrategyEngine()
+    const base = {
+      settings: cappedSettings,
+      fees,
+      day,
+      openOrders: [],
+      candidates: [candidate],
+      usdcAvailable: 100,
+      equity: 200,
+      products,
+      pendingKeys: new Set<string>(),
+      now: Date.now()
+    }
+    const withDust = strategy.build({ ...base, positions: [dust] })
+    expect(withDust.intents.map((i) => `${i.kind}:${i.product}`)).toContain('entry.new:HOME-USDC')
+    const withReal = strategy.build({ ...base, positions: [real] })
+    expect(withReal.intents.filter((i) => i.product === 'HOME-USDC')).toHaveLength(0)
+  })
+
+  it('risk allows entry.new over dust (and adding to dust) but still blocks a real holding', () => {
+    const risk = new RiskService()
+    const intent = {
+      kind: 'entry.new' as const,
+      product: 'HOME-USDC',
+      params: { baseSize: 100, limitPrice: 0.0156, takeProfitPrice: 0.016, stopTriggerPrice: 0.015 },
+      reason: 'test',
+      summary: 'test'
+    }
+    const ctx = {
+      settings: cappedSettings,
+      fees,
+      usdcAvailable: 100,
+      equity: 200,
+      products,
+      openOrders: [],
+      positions: [dust]
+    }
+    expect(risk.validate(intent, ctx).decision).toBe('approval')
+    expect(risk.validate({ ...intent, kind: 'position.add' }, ctx).decision).toBe('approval')
+    expect(risk.validate(intent, { ...ctx, positions: [real] })).toMatchObject({
+      decision: 'forbidden',
+      reasons: expect.arrayContaining(['already holding position'])
+    })
+    // Dust does not consume a maxPositions slot; a real position does (cap = 1)
+    const otherReal = { ...real, product: 'SOL-USDC', base: 'SOL' }
+    const products2 = new Map(products)
+    products2.set('SOL-USDC', { ...product, product_id: 'SOL-USDC' })
+    expect(risk.validate(intent, { ...ctx, positions: [dust, otherReal], products: products2 })).toMatchObject({
+      decision: 'forbidden',
+      reasons: expect.arrayContaining(['max positions reached'])
+    })
+    expect(risk.validate(intent, { ...ctx, positions: [dust, { ...otherReal, qty: 0 }], products: products2 }).decision).toBe(
+      'approval'
+    )
   })
 })
 

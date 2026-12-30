@@ -1,6 +1,7 @@
 import { evaluatePolicy } from '../../shared/policy'
 import { STABLECOINS } from '../../shared/defaults'
 import { ceilToIncrement } from '../../shared/money'
+import { isDustPosition } from '../../shared/positions'
 import type { FeeRates, Intent, OrderView, PositionView, ProductInfo, Settings } from '../../shared/types'
 
 export interface RiskContext {
@@ -61,10 +62,16 @@ export class RiskService {
         if (orderUsdc < Number(prod.quote_min_size || 1)) return forbid('below minimum notional')
         if (orderUsdc > ctx.usdcAvailable + 1e-6) return forbid('insufficient available USDC')
         const holding = ctx.positions.find((p) => p.product === product && p.qty > 0)
+        const realHolding = holding && !isDustPosition(holding, prod)
         if (intent.kind === 'entry.new') {
-          if (holding) return forbid('already holding position')
+          // Dust is untradable on its own — allow a fresh entry that merges with it.
+          if (realHolding) return forbid('already holding position')
           const managedCount = ctx.positions.filter(
-            (p) => p.qty > 0 && ctx.products.has(p.product) && !STABLECOINS.has(p.product.split('-')[0])
+            (p) =>
+              p.qty > 0 &&
+              ctx.products.has(p.product) &&
+              !STABLECOINS.has(p.product.split('-')[0]) &&
+              !isDustPosition(p, ctx.products.get(p.product))
           ).length
           if (managedCount >= caps.maxPositions) return forbid('max positions reached')
           if (ctx.openOrders.some((o) => o.productId === product && o.side === 'BUY' && o.status === 'OPEN')) return forbid('open buy order already exists')

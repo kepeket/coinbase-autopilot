@@ -6,6 +6,7 @@ import { MarketData } from './services/marketdata'
 import { AnalysisService } from './services/analysis'
 import { StrategyEngine } from './services/strategy'
 import { RiskService } from './services/risk'
+import { isDustPosition } from '../shared/positions'
 import { ExecutionService } from './services/execution'
 import { PaperBroker, type PaperPosition } from './services/paper'
 import { LlmService } from './services/llm'
@@ -493,7 +494,9 @@ export class Bot {
       const stopOnly = sells.find((o) => o !== bracketOrder && o.type === 'STOP_LIMIT') || null
       const tpOnly = sells.find((o) => o !== bracketOrder && o.type === 'LIMIT') || null
       const stopOrder = bracketOrder || stopOnly
-      let trailing = prev?.trailing ?? null
+      // Untradable dust keeps no trailing state; a later re-entry starts with a fresh high-water mark.
+      const dust = isDustPosition({ qty, mark }, prod)
+      let trailing = dust ? null : (prev?.trailing ?? null)
       if (stopOrder && !trailing) {
         const stop = stopOrder.stopPrice ?? stopOrder.limitPrice ?? null
         if (stop) trailing = { hwm: Math.max(mark ?? 0, stop / (1 - this.settings.policy.caps.trailPct)) }

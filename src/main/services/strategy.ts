@@ -1,6 +1,7 @@
 import { affordableQty } from '../../shared/fees'
 import { STABLECOINS } from '../../shared/defaults'
 import { ceilToIncrement, floorToIncrement } from '../../shared/money'
+import { isDustPosition } from '../../shared/positions'
 import type { Candidate, DayState, FeeRates, Intent, OrderView, PositionView, ProductInfo, Settings } from '../../shared/types'
 
 export interface StrategyInput {
@@ -44,7 +45,8 @@ export class StrategyEngine {
     // 1. Protective exits: daily loss breaker or overdrive equity floor breach
     if (breaker || floorBreach) {
       for (const p of positions) {
-        if (!(p.qty > 0)) continue
+        // Dust is below exchange minimums and cannot be sold on its own — skip it.
+        if (!(p.qty > 0) || isDustPosition(p, products.get(p.product))) continue
         intents.push({
           kind: 'exit.toUsdc',
           product: p.product,
@@ -98,11 +100,18 @@ export class StrategyEngine {
     // Only tradable, non-stable positions count toward the position cap (untradable holdings
     // like ICNT or stablecoins like EURC still count in equity but must not block new trades).
     const managedCount = positions.filter(
-      (p) => p.qty > 0 && products.has(p.product) && !STABLECOINS.has(p.product.split('-')[0])
+      (p) =>
+        p.qty > 0 &&
+        products.has(p.product) &&
+        !STABLECOINS.has(p.product.split('-')[0]) &&
+        !isDustPosition(p, products.get(p.product))
     ).length
     const coolingDown = !!input.cooldownUntil && input.now < input.cooldownUntil
     if (input.candidates.length && managedCount < caps.maxPositions && !coolingDown) {
-      const held = new Set(positions.filter((p) => p.qty > 0).map((p) => p.product))
+      // Dust does not block re-entry in the same product: a fresh entry merges with it.
+      const held = new Set(
+        positions.filter((p) => p.qty > 0 && !isDustPosition(p, products.get(p.product))).map((p) => p.product)
+      )
       const openBuyProducts = new Set(openOrders.filter((o) => o.side === 'BUY' && o.status === 'OPEN').map((o) => o.productId))
       let budget = Math.min(input.usdcAvailable, (input.equity * caps.maxPositionPct) / 100)
       if (caps.maxOrderUsdc > 0) budget = Math.min(budget, caps.maxOrderUsdc)
