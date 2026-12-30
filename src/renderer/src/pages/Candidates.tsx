@@ -162,7 +162,7 @@ export default function Candidates({ state, refresh }: { state: DashboardState; 
                     </div>
                   ) : null}
                   <div className="mt-2 text-[10px] text-slate-500">
-                    Gross needed to net target after fees: {sel.proposal.grossNeededPct.toFixed(2)}% (maker in + maker out, fee-aware).
+                    Target move {sel.proposal.grossNeededPct.toFixed(2)}% gross ≈ {sel.proposal.targetNetPct.toFixed(2)}% net after maker fees; take-profit ratchets up with price.
                   </div>
                 </div>
               </div>

@@ -80,7 +80,7 @@ Autopilot watches the market, turns fee-aware signals into trade proposals, and 
 
 - Scans liquid **USDC spot pairs** using EMA 20/50/200, RSI, ATR and swing structure across 1h / 4h / 1d timeframes.
 - Ranks candidates with a transparent score and proposes fee-aware entry, stop, target and size.
-- Maker-first (`post_only`) limit entries with attached **take-profit and stop-loss**; trailing-stop ratchets never widen a stop.
+- Maker-first (`post_only`) limit entries with attached **take-profit and stop-loss**; the entry target is volatility-based (`entry + k × ATR(4h)`) gated at a constant R:R (not tied to the daily goal), and both the trailing take-profit and trailing stop only ratchet in the favourable direction.
 - Stops and take-profits are native exchange orders, so protection survives app restarts or a disconnected laptop.
 - Configurable scan cycle (5 min default) plus a lightweight monitor loop for marks, fills and paper exits.
 

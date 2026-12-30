@@ -73,6 +73,22 @@ export class StrategyEngine {
       const hwm = Math.max(prev?.hwm ?? 0, p.mark)
       trailing[p.product] = { hwm, trailPct, lastMoveAt: prev?.lastMoveAt }
 
+      // Trailing take-profit: ratchet the TP up to stay tpTrailPct above the mark. It never moves
+      // down, so a sudden upward burst still fills the resting limit and locks the spike.
+      if (caps.tpTrailPct > 0 && p.tpPrice != null && p.tpPrice > 0) {
+        const desiredTp = ceilToIncrement(p.mark * (1 + caps.tpTrailPct), priceInc)
+        if (desiredTp > p.tpPrice && desiredTp > p.mark) {
+          intents.push({
+            kind: 'tp.set',
+            product: p.product,
+            params: { takeProfitPrice: desiredTp },
+            reason: `Trail take-profit ${(caps.tpTrailPct * 100).toFixed(2)}% above mark`,
+            summary: `Raise ${p.product} take-profit ${p.tpPrice} -> ${desiredTp}`,
+            meta: { previousTp: p.tpPrice }
+          })
+        }
+      }
+
       const desiredStop = floorToIncrement(hwm * (1 - trailPct), priceInc)
       const minStep = Math.max(Number(priceInc), ceilToIncrement(p.mark * caps.trailMinStepPct, priceInc))
       const throttled = input.now - (prev?.lastMoveAt ?? 0) >= caps.trailThrottleSec * 1000

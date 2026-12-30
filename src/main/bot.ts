@@ -256,6 +256,9 @@ export class Bot {
     caps.autoEntryMaxUsdc = Math.max(0, Number(caps.autoEntryMaxUsdc) || 0)
     caps.minScore = Math.min(100, Math.max(0, Number(caps.minScore) || 0))
     caps.minRiskReward = Math.max(0, Number(caps.minRiskReward) || 0)
+    caps.tpAtrMult = Math.min(10, Math.max(0.25, Number(caps.tpAtrMult) || 2))
+    const tpTrail = Number(caps.tpTrailPct)
+    caps.tpTrailPct = !Number.isFinite(tpTrail) || tpTrail <= 0 ? 0 : Math.min(0.5, Math.max(0.001, tpTrail))
     caps.trailPct = Math.min(0.5, Math.max(0.005, Number(caps.trailPct) || 0.08))
     caps.trailMinStepPct = Math.min(0.5, Math.max(0.001, Number(caps.trailMinStepPct) || 0.01))
     caps.trailThrottleSec = Math.max(0, Number(caps.trailThrottleSec) || 0)
@@ -730,16 +733,6 @@ export class Bot {
 
   // ---------------- cycle ----------------
 
-  private targetNetFrac(day: DayState, equity: number): number {
-    const remaining = day.goalUsdc - day.pnlNet
-    let frac: number
-    if (remaining > 0 && equity > 0) frac = remaining / equity
-    else if (this.settings.goalType === 'pct') frac = this.settings.goalValue / 100
-    else frac = equity > 0 ? this.settings.goalValue / equity : 0.06
-    if (!Number.isFinite(frac)) frac = 0.06
-    return Math.min(0.25, Math.max(0.02, frac))
-  }
-
   async runCycle(): Promise<void> {
     if (this.cycling) return
     this.cycling = true
@@ -774,9 +767,7 @@ export class Bot {
 
         let candidates = this.candidates
         try {
-          const targetFrac = this.targetNetFrac(day, equity)
           candidates = await this.analysis.runScan(settings, {
-            targetNetFrac: targetFrac,
             held: this.snapshot.positions.map((p) => p.product),
             topN: 12
           })
@@ -890,6 +881,16 @@ export class Bot {
                 stopPrice: Number(intent.params.stopPrice),
                 stopLimit: Number(intent.params.limitPrice),
                 trailing: { ...(row.trailing || { hwm: 0 }), ...(intent.meta?.trailing || {}), lastMoveAt: Date.now() }
+              })
+            }
+          }
+          if (res.ok && intent.kind === 'tp.set' && intent.product) {
+            const row = this.db.listPositions().find((p) => p.product === intent.product)
+            if (row) {
+              this.db.savePosition({
+                ...row,
+                tpPrice: Number(intent.params.takeProfitPrice ?? intent.params.price),
+                tpOrderId: res.orderId ?? row.tpOrderId
               })
             }
           }
@@ -1389,9 +1390,7 @@ export class Bot {
   async refreshCandidates(): Promise<Candidate[]> {
     await this.reconcile()
     if (!this.dayState) return this.candidates
-    const frac = this.targetNetFrac(this.dayState, this.snapshot.equity)
     this.candidates = await this.analysis.runScan(this.settings, {
-      targetNetFrac: frac,
       held: this.snapshot.positions.map((p) => p.product),
       topN: 12
     })

@@ -25,6 +25,8 @@ export function createDefaultPolicy(): Policy {
       autoEntryMaxUsdc: 0,
       minScore: 60,
       minRiskReward: 1.4,
+      tpAtrMult: 2,
+      tpTrailPct: 0.01,
       trailPct: 0.08,
       trailMinStepPct: 0.01,
       trailThrottleSec: 60,

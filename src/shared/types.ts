@@ -36,6 +36,10 @@ export interface PolicyCaps {
   autoEntryMaxUsdc: number
   minScore: number
   minRiskReward: number
+  /** Take-profit target = entry + tpAtrMult × ATR(4h), independent of the daily goal. */
+  tpAtrMult: number
+  /** Trailing take-profit distance above current mark (fraction, 0 = disabled). Ratchets up only. */
+  tpTrailPct: number
   trailPct: number
   trailMinStepPct: number
   trailThrottleSec: number

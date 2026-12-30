@@ -569,6 +569,55 @@ describe('dust positions', () => {
       'approval'
     )
   })
+
+  it('ratchets take-profit up with mark and validates tp.set above market', () => {
+    const strategy = new StrategyEngine()
+    const settings = mergeSettings({
+      policy: {
+        ...createDefaultPolicy(),
+        caps: { ...createDefaultPolicy().caps, tpTrailPct: 0.01, trailThrottleSec: 0 }
+      }
+    }) as Settings
+    const pos = {
+      ...real,
+      qty: 100,
+      avgEntry: 1,
+      mark: 1.015,
+      stopPrice: 0.8,
+      tpPrice: 1.02,
+      trailing: { hwm: 1.015, lastMoveAt: Date.now(), trailPct: 0.08 }
+    } as PositionView
+    const out = strategy.build({
+      settings,
+      fees,
+      day,
+      positions: [pos],
+      openOrders: [],
+      candidates: [],
+      usdcAvailable: 100,
+      equity: 200,
+      products,
+      pendingKeys: new Set<string>(),
+      now: Date.now()
+    })
+    const tpIntent = out.intents.find((i) => i.kind === 'tp.set' && i.product === 'HOME-USDC')
+    expect(tpIntent).toBeTruthy()
+    expect(Number(tpIntent!.params.takeProfitPrice)).toBeGreaterThan(1.02)
+    expect(Number(tpIntent!.params.takeProfitPrice)).toBeGreaterThan(1.015)
+
+    const risk = new RiskService()
+    const ctx = { settings, fees, usdcAvailable: 100, equity: 200, products, openOrders: [], positions: [pos] }
+    expect(risk.validate(tpIntent!, ctx).decision).toBe('auto')
+    expect(
+      risk.validate({ ...tpIntent!, params: { takeProfitPrice: 1.0 } }, ctx).decision
+    ).toBe('forbidden') // below mark
+    expect(
+      risk.validate({ ...tpIntent!, params: { takeProfitPrice: 1.01501005 } }, ctx).decision
+    ).toBe('forbidden') // off price increment
+    expect(
+      risk.validate({ ...tpIntent!, params: { takeProfitPrice: 1.019 } }, ctx).decision
+    ).toBe('approval') // lowering TP requires approval
+  })
 })
 
 describe('day display status', () => {

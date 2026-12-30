@@ -348,14 +348,17 @@ export default function SettingsPage({ state, refresh }: { state: DashboardState
           <NumField label="Max order size (USDC)" hint="0 = no cap" value={caps.maxOrderUsdc} step={1} min={0} onChange={(v) => mut((d) => { d.policy.caps.maxOrderUsdc = v })} />
           <NumField label="Auto-entry max (USDC)" hint="0 = unused" value={caps.autoEntryMaxUsdc} step={1} min={0} onChange={(v) => mut((d) => { d.policy.caps.autoEntryMaxUsdc = v })} />
           <NumField label="Min candidate score" value={caps.minScore} step={1} min={0} max={100} onChange={(v) => mut((d) => { d.policy.caps.minScore = v })} />
-          <NumField label="Min reward:risk" value={caps.minRiskReward} step={0.1} min={0} onChange={(v) => mut((d) => { d.policy.caps.minRiskReward = v })} />
-          <NumField label="Trail (%)" hint="below high-water mark" value={Number((caps.trailPct * 100).toFixed(3))} step={0.5} min={0.5} max={50} onChange={(v) => mut((d) => { d.policy.caps.trailPct = v / 100 })} />
+          <NumField label="Min reward:risk" hint="against ATR-based target" value={caps.minRiskReward} step={0.1} min={0} onChange={(v) => mut((d) => { d.policy.caps.minRiskReward = v })} />
+          <NumField label="TP ATR(4h) multiple" hint="target = entry + x × ATR(4h)" value={caps.tpAtrMult} step={0.1} min={0.25} max={10} onChange={(v) => mut((d) => { d.policy.caps.tpAtrMult = v })} />
+          <NumField label="TP trail (%)" hint="take-profit ratchets up · 0 = off" value={Number((caps.tpTrailPct * 100).toFixed(3))} step={0.25} min={0} max={50} onChange={(v) => mut((d) => { d.policy.caps.tpTrailPct = v / 100 })} />
+          <NumField label="Trail (%)" hint="stop below high-water mark" value={Number((caps.trailPct * 100).toFixed(3))} step={0.5} min={0.5} max={50} onChange={(v) => mut((d) => { d.policy.caps.trailPct = v / 100 })} />
           <NumField label="Trail min step (%)" value={Number((caps.trailMinStepPct * 100).toFixed(3))} step={0.25} min={0.1} max={50} onChange={(v) => mut((d) => { d.policy.caps.trailMinStepPct = v / 100 })} />
           <NumField label="Trail throttle (seconds)" value={caps.trailThrottleSec} step={5} min={0} onChange={(v) => mut((d) => { d.policy.caps.trailThrottleSec = v })} />
           <NumField label="Stop limit gap (%)" hint="limit below stop trigger" value={Number((caps.limitGapPct * 100).toFixed(3))} step={0.25} min={0} max={50} onChange={(v) => mut((d) => { d.policy.caps.limitGapPct = v / 100 })} />
         </div>
         <div className="mt-3 text-[11px] leading-relaxed text-slate-500">
           Cooldown pauses <strong className="text-slate-300">new entries/adds only</strong> after a losing exit, stop-loss fill or the daily loss breaker — exits, stop ratchets and take-profits stay active, and trading resumes automatically when the timer ends (same day). Set it to 0 to disable.
+          The entry target is independent of the daily goal: <strong className="text-slate-300">{caps.tpAtrMult}× ATR(4h)</strong>, gated at R:R ≥ {caps.minRiskReward}; the take-profit then ratchets up with price, staying {Number((caps.tpTrailPct * 100).toFixed(2))}% above the mark{caps.tpTrailPct > 0 ? '' : ' (off)'}.
         </div>
       </Card>
 

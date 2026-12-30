@@ -137,6 +137,16 @@ export class PaperBroker {
         this.save()
         return { ok: true, message: `Paper stop raised to ${pos.stopPrice} (limit ${pos.stopLimit})`, paper: true }
       }
+      case 'tp.set': {
+        const product = intent.product!
+        const pos = this.state.positions[product]
+        if (!pos) return { ok: false, message: 'paper: no position for take-profit', paper: true }
+        const newTp = Number(intent.params.takeProfitPrice ?? intent.params.price)
+        if (!(newTp > 0)) return { ok: false, message: 'paper: invalid take-profit price', paper: true }
+        pos.tpPrice = newTp
+        this.save()
+        return { ok: true, message: `Paper take-profit raised to ${newTp}`, paper: true }
+      }
       case 'exit.toUsdc':
       case 'exit.market': {
         const product = intent.product!

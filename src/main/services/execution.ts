@@ -48,6 +48,8 @@ export class ExecutionService {
           return await this.execEntry(intent)
         case 'stop.ratchet':
           return await this.execRatchet(intent)
+        case 'tp.set':
+          return await this.execTpSet(intent)
         case 'exit.toUsdc':
         case 'exit.market':
           return await this.execExit(intent)
@@ -127,6 +129,66 @@ export class ExecutionService {
       ? `Stop raised to ${intent.params.stopPrice} (take-profit kept at ${cur.limitPrice}), order ${res.order_id}`
       : `Stop raised to ${intent.params.stopPrice} (limit ${intent.params.limitPrice}), order ${res.order_id}`
     return { ok: true, message: note, orderId: res.order_id }
+  }
+
+  private async execTpSet(intent: Intent): Promise<ExecResult> {
+    const product = intent.product!
+    const newTp = Number(intent.params.takeProfitPrice ?? intent.params.price)
+    if (!(newTp > 0)) return { ok: false, message: 'invalid take-profit price' }
+    const open = (await this.adapter.openOrders()).map(normalizeOrder)
+    const sells = open.filter((o) => o.productId === product && o.side === 'SELL')
+    const bracket = sells.find((o) => o.type === 'TAKE_PROFIT_STOP_LOSS') || null
+    if (bracket) {
+      if (bracket.stopPrice == null) return { ok: false, message: 'bracket order has no stop price to preserve' }
+      if (bracket.limitPrice != null && newTp <= bracket.limitPrice + 1e-12) {
+        return { ok: false, message: `take-profit already at ${bracket.limitPrice}` }
+      }
+      const after = await this.cancelVerified(bracket.orderId)
+      if (isFilled(after.status)) return { ok: false, message: 'position exited while moving take-profit' }
+      if (!isCanceled(after.status)) {
+        return { ok: false, message: `cancel of ${bracket.orderId} not confirmed (status ${after.status}); no replacement created` }
+      }
+      const params: Record<string, any> = {
+        product_id: product,
+        side: 'SELL',
+        type: 'bracket',
+        base_size: String(bracket.baseSize),
+        limit_price: String(newTp),
+        stop_price: String(bracket.stopPrice),
+        client_order_id: randomUUID()
+      }
+      const res = await this.adapter.create(params)
+      if (!res?.order_id) throw new Error(`replacement create returned no order_id: ${JSON.stringify(res).slice(0, 200)}`)
+      const o = normalizeOrder(await this.adapter.order(res.order_id))
+      this.db.saveOrder(o)
+      if (o.status.toUpperCase() !== 'OPEN') return { ok: false, message: `replacement ${res.order_id} is ${o.status} (expected OPEN)`, orderId: res.order_id }
+      return { ok: true, message: `Take-profit raised to ${newTp} (stop kept at ${bracket.stopPrice}), order ${res.order_id}`, orderId: res.order_id }
+    }
+    // Legacy separate TP limit order (no attached bracket): move just the limit, keep the stop.
+    const tpOrder = sells.find((o) => o.type === 'LIMIT') || null
+    if (!tpOrder) return { ok: false, message: 'no open take-profit order found to raise' }
+    if (tpOrder.limitPrice != null && newTp <= tpOrder.limitPrice + 1e-12) {
+      return { ok: false, message: `take-profit already at ${tpOrder.limitPrice}` }
+    }
+    const after = await this.cancelVerified(tpOrder.orderId)
+    if (isFilled(after.status)) return { ok: false, message: 'position exited while moving take-profit' }
+    if (!isCanceled(after.status)) {
+      return { ok: false, message: `cancel of ${tpOrder.orderId} not confirmed (status ${after.status}); no replacement created` }
+    }
+    const params: Record<string, any> = {
+      product_id: product,
+      side: 'SELL',
+      type: 'limit',
+      base_size: String(tpOrder.baseSize),
+      limit_price: String(newTp),
+      client_order_id: randomUUID()
+    }
+    const res = await this.adapter.create(params)
+    if (!res?.order_id) throw new Error(`replacement create returned no order_id: ${JSON.stringify(res).slice(0, 200)}`)
+    const o = normalizeOrder(await this.adapter.order(res.order_id))
+    this.db.saveOrder(o)
+    if (o.status.toUpperCase() !== 'OPEN') return { ok: false, message: `replacement ${res.order_id} is ${o.status} (expected OPEN)`, orderId: res.order_id }
+    return { ok: true, message: `Take-profit raised to ${newTp}, order ${res.order_id}`, orderId: res.order_id }
   }
 
   private async execExit(intent: Intent): Promise<ExecResult> {

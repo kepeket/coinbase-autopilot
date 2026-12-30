@@ -1,13 +1,12 @@
 import type { Candle } from '../../shared/indicators'
 import { ema, rsi, atr, pctChange } from '../../shared/indicators'
 import { ceilToIncrement, floorToIncrement } from '../../shared/money'
-import { grossNeededForNet, targetPriceForNet } from '../../shared/fees'
+import { netPct } from '../../shared/fees'
 import { MAJOR_BASES, STABLECOINS } from '../../shared/defaults'
 import type { Candidate, FeeRates, ProductInfo, Settings } from '../../shared/types'
 import type { MarketData } from './marketdata'
 
 export interface AnalysisOptions {
-  targetNetFrac: number
   held?: string[]
   topN?: number
 }
@@ -72,7 +71,7 @@ export class AnalysisService {
     const out: Candidate[] = []
     for (const p of shortlistMap.values()) {
       try {
-        const c = await this.analyzeProduct(p, settings, opts.targetNetFrac, caps.limitGapPct)
+        const c = await this.analyzeProduct(p, settings, caps.limitGapPct)
         if (c && c.spreadBps <= u.maxSpreadBps * 2) out.push(c)
       } catch {
         /* skip product on data error */
@@ -81,12 +80,7 @@ export class AnalysisService {
     return out.sort((a, b) => b.score - a.score)
   }
 
-  async analyzeProduct(
-    p: ProductInfo,
-    settings: Settings,
-    targetNetFrac: number,
-    limitGapPct: number
-  ): Promise<Candidate | null> {
+  async analyzeProduct(p: ProductInfo, settings: Settings, limitGapPct: number): Promise<Candidate | null> {
     const product = p.product_id
     const priceInc = p.price_increment || '0.000001'
     const quote = await this.market.quote(product)
@@ -244,8 +238,13 @@ export class AnalysisService {
     if (!(stopRaw > 0) || stopRaw >= entry) stopRaw = entry * 0.97
     const stop = floorToIncrement(stopRaw, priceInc)
     const stopLimit = floorToIncrement(stop * (1 - limitGapPct), priceInc)
-    const grossNeeded = grossNeededForNet(targetNetFrac, this.fees.maker, this.fees.maker)
-    const tp = targetPriceForNet(entry, targetNetFrac, this.fees.maker, this.fees.maker, priceInc)
+    // Take-profit target comes from market volatility (ATR 4h), never from the daily goal:
+    // the position needs to be appealing as a trade, not large enough to finish the day.
+    const atr4h = a4 != null && a4 > 0 ? a4 : last4 > 0 ? last4 * 0.02 : entry * 0.02
+    const atrMult = Math.min(10, Math.max(0.25, Number(settings.policy.caps.tpAtrMult) || 2))
+    const tp = ceilToIncrement(entry + atrMult * atr4h, priceInc)
+    const targetNet = netPct(entry, tp, this.fees.maker, this.fees.maker) * 100
+    const grossMove = ((tp - entry) / entry) * 100
     const stopRiskPct = ((entry - stop) / entry) * 100
     const riskReward = (tp - entry) / Math.max(entry - stopLimit, 1e-12)
     if (riskReward < settings.policy.caps.minRiskReward) flags.push('low-rr')
@@ -265,8 +264,8 @@ export class AnalysisService {
         stop,
         stopLimit,
         takeProfit: tp,
-        targetNetPct: targetNetFrac * 100,
-        grossNeededPct: grossNeeded * 100,
+        targetNetPct: targetNet,
+        grossNeededPct: grossMove,
         riskReward,
         stopRiskPct
       },

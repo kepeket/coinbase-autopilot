@@ -131,6 +131,21 @@ export class RiskService {
           }
         }
       }
+      case 'tp.set': {
+        if (!product) return forbid('missing product')
+        const prod = ctx.products.get(product)
+        if (!prod) return forbid(`unknown product ${product}`)
+        const pos = ctx.positions.find((p) => p.product === product && p.qty > 0)
+        if (!pos) return forbid('no position')
+        const priceInc = Number(prod.price_increment)
+        const newTp = Number(intent.params.takeProfitPrice ?? intent.params.price)
+        if (!(newTp > 0)) return forbid('invalid take-profit price')
+        if (priceInc && !aligned(newTp, priceInc)) return forbid('price off increment')
+        if (pos.mark != null && pos.mark > 0 && newTp <= pos.mark) return forbid('take-profit must be above mark')
+        const p = policy({ currentTp: pos.tpPrice ?? null, newTp })
+        if (p.mode === 'forbidden') return { decision: 'forbidden', reasons: p.reasons }
+        return { decision: p.mode, reasons: p.reasons, previewParams: null }
+      }
       case 'exit.toUsdc':
       case 'exit.market': {
         if (!product) return forbid('missing product')

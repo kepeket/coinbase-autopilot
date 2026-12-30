@@ -117,7 +117,7 @@ function makeBot() {
     mode: 'paper',
     policy: {
       ...bot.settings.policy,
-      caps: { ...bot.settings.policy.caps, minRiskReward: 1.0, minScore: 60, maxPositions: 2, trailPct: 0.08, trailMinStepPct: 0.001, trailThrottleSec: 0 }
+      caps: { ...bot.settings.policy.caps, minRiskReward: 1.0, tpAtrMult: 2.5, minScore: 60, maxPositions: 2, trailPct: 0.08, trailMinStepPct: 0.001, trailThrottleSec: 0 }
     }
   })
   return { db, adapter, bot, lastClose }
@@ -137,7 +137,7 @@ describe('bot end-to-end (paper mode, fake adapter)', () => {
       mode: 'paper',
       policy: {
         ...bot.settings.policy,
-        caps: { ...bot.settings.policy.caps, minRiskReward: 1.0, minScore: 60, maxPositions: 2, trailPct: 0.08, trailMinStepPct: 0.001, trailThrottleSec: 0 }
+        caps: { ...bot.settings.policy.caps, minRiskReward: 1.0, tpAtrMult: 2.5, minScore: 60, maxPositions: 2, trailPct: 0.08, trailMinStepPct: 0.001, trailThrottleSec: 0 }
       }
     })
 
@@ -181,7 +181,8 @@ describe('bot end-to-end (paper mode, fake adapter)', () => {
     expect(curve2[curve2.length - 1].equity).toBeCloseTo(state2.day!.equity, 1)
     expect(curve2[curve2.length - 1].equity).toBeGreaterThan(900)
 
-    // price rallies ~5.6% (below the ~6.5% take-profit) -> trailing stop ratchets automatically (paper)
+    // price rallies ~5.6% (below the ~6.35% ATR target) -> trailing stop ratchets AND the
+    // trailing take-profit steps up above the new mark (paper)
     adapter.bid = Number((lastClose * 1.056).toFixed(4))
     adapter.ask = Number((adapter.bid * 1.0009).toFixed(4))
     bot.invalidateQuotes()
@@ -189,8 +190,10 @@ describe('bot end-to-end (paper mode, fake adapter)', () => {
     const state3 = bot.getState()
     const posAfter = state3.positions[0]
     expect(posAfter.stopPrice!).toBeGreaterThan(pos.stopPrice!)
+    expect(posAfter.tpPrice!).toBeGreaterThan(pos.tpPrice!)
     expect(posAfter.trailing?.hwm).toBeGreaterThanOrEqual(adapter.bid - 1e-9)
     expect(state3.decisions.some((d) => d.kind === 'intent.executed' && String(d.summary).includes('Raise TEST-USDC stop'))).toBe(true)
+    expect(state3.decisions.some((d) => d.kind === 'intent.executed' && String(d.summary).includes('take-profit'))).toBe(true)
 
     // kill switch blocks further actions (price still below TP so the position remains open)
     bot.updateSettings({ killSwitch: true })
@@ -236,6 +239,7 @@ describe('post-loss cooldown', () => {
         caps: {
           ...bot.settings.policy.caps,
           minRiskReward: 1.0,
+          tpAtrMult: 2.5,
           minScore: 50,
           maxPositions: 2,
           trailPct: 0.08,
@@ -657,6 +661,21 @@ describe('history backfill', () => {
     const res = await bot.backfillHistory(3)
     expect(res.ok).toBe(false)
     expect(res.message).toMatch(/not connected/i)
+    db.close()
+  })
+
+  it('candidate target is ATR-based and does not change with the daily goal', async () => {
+    const { db, bot } = makeBot()
+    await bot.reconcile()
+    const first = await bot.refreshCandidates()
+    expect(first.length).toBeGreaterThan(0)
+    const tp1 = first[0].proposal.takeProfit
+    const rr1 = first[0].proposal.riskReward
+    bot.updateSettings({ goalValue: 20 })
+    const second = await bot.refreshCandidates()
+    expect(second.length).toBeGreaterThan(0)
+    expect(second[0].proposal.takeProfit).toBeCloseTo(tp1, 8)
+    expect(second[0].proposal.riskReward).toBeCloseTo(rr1, 8)
     db.close()
   })
 
