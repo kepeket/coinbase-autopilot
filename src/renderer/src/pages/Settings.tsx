@@ -344,21 +344,26 @@ export default function SettingsPage({ state, refresh }: { state: DashboardState
           <NumField label="Max open positions" value={caps.maxPositions} step={1} min={1} max={20} onChange={(v) => mut((d) => { d.policy.caps.maxPositions = v })} />
           <NumField label="Max % of equity per position" value={caps.maxPositionPct} step={5} min={1} max={100} onChange={(v) => mut((d) => { d.policy.caps.maxPositionPct = v })} />
           <NumField label="Daily loss breaker (%)" hint="exit all to USDC + cooldown" value={caps.dailyLossPct} step={0.5} min={0.1} onChange={(v) => mut((d) => { d.policy.caps.dailyLossPct = v })} />
-          <NumField label="Cooldown after loss (min)" hint="pause new entries · 0 = off" value={caps.cooldownMinutes} step={5} min={0} onChange={(v) => mut((d) => { d.policy.caps.cooldownMinutes = v })} />
+          <NumField label="Breaker / floor cooldown (min)" hint="after daily breaker or overdrive floor · 0 = off" value={caps.cooldownMinutes} step={5} min={0} onChange={(v) => mut((d) => { d.policy.caps.cooldownMinutes = v })} />
           <NumField label="Max order size (USDC)" hint="0 = no cap" value={caps.maxOrderUsdc} step={1} min={0} onChange={(v) => mut((d) => { d.policy.caps.maxOrderUsdc = v })} />
           <NumField label="Auto-entry max (USDC)" hint="0 = unused" value={caps.autoEntryMaxUsdc} step={1} min={0} onChange={(v) => mut((d) => { d.policy.caps.autoEntryMaxUsdc = v })} />
           <NumField label="Min candidate score" value={caps.minScore} step={1} min={0} max={100} onChange={(v) => mut((d) => { d.policy.caps.minScore = v })} />
           <NumField label="Min reward:risk" hint="against ATR-based target" value={caps.minRiskReward} step={0.1} min={0} onChange={(v) => mut((d) => { d.policy.caps.minRiskReward = v })} />
           <NumField label="TP ATR(4h) multiple" hint="target = entry + x × ATR(4h)" value={caps.tpAtrMult} step={0.1} min={0.25} max={10} onChange={(v) => mut((d) => { d.policy.caps.tpAtrMult = v })} />
           <NumField label="TP trail (%)" hint="take-profit ratchets up · 0 = off" value={Number((caps.tpTrailPct * 100).toFixed(3))} step={0.25} min={0} max={50} onChange={(v) => mut((d) => { d.policy.caps.tpTrailPct = v / 100 })} />
+          <NumField label="High-vol sleeve (% equity)" hint="0 = off · aggressive R:R bucket" value={caps.highVolSharePct} step={1} min={0} max={100} onChange={(v) => mut((d) => { d.policy.caps.highVolSharePct = v })} />
+          <NumField label="High-vol min R:R" hint="gate inside the sleeve" value={caps.highVolMinRR} step={0.05} min={0} max={5} onChange={(v) => mut((d) => { d.policy.caps.highVolMinRR = v })} />
+          <NumField label="High-vol min ATR(4h) (%)" value={caps.highVolAtrPct} step={0.25} min={0.1} max={50} onChange={(v) => mut((d) => { d.policy.caps.highVolAtrPct = v })} />
+          <NumField label="High-vol min score" value={caps.highVolScoreMin} step={1} min={0} max={100} onChange={(v) => mut((d) => { d.policy.caps.highVolScoreMin = v })} />
           <NumField label="Trail (%)" hint="stop below high-water mark" value={Number((caps.trailPct * 100).toFixed(3))} step={0.5} min={0.5} max={50} onChange={(v) => mut((d) => { d.policy.caps.trailPct = v / 100 })} />
           <NumField label="Trail min step (%)" value={Number((caps.trailMinStepPct * 100).toFixed(3))} step={0.25} min={0.1} max={50} onChange={(v) => mut((d) => { d.policy.caps.trailMinStepPct = v / 100 })} />
           <NumField label="Trail throttle (seconds)" value={caps.trailThrottleSec} step={5} min={0} onChange={(v) => mut((d) => { d.policy.caps.trailThrottleSec = v })} />
           <NumField label="Stop limit gap (%)" hint="limit below stop trigger" value={Number((caps.limitGapPct * 100).toFixed(3))} step={0.25} min={0} max={50} onChange={(v) => mut((d) => { d.policy.caps.limitGapPct = v / 100 })} />
         </div>
         <div className="mt-3 text-[11px] leading-relaxed text-slate-500">
-          Cooldown pauses <strong className="text-slate-300">new entries/adds only</strong> after a losing exit, stop-loss fill or the daily loss breaker — exits, stop ratchets and take-profits stay active, and trading resumes automatically when the timer ends (same day). Set it to 0 to disable.
+          Cooldown pauses <strong className="text-slate-300">new entries/adds only</strong> after the daily loss breaker or overdrive floor breach — ordinary stop-loss fills no longer lock the bot out. New entries are also paused while BTC-USDC is below its 1h EMA50 (market risk-off) and resume automatically when it reclaims it.
           The entry target is independent of the daily goal: <strong className="text-slate-300">{caps.tpAtrMult}× ATR(4h)</strong>, gated at R:R ≥ {caps.minRiskReward}; the take-profit then ratchets up with price, staying {Number((caps.tpTrailPct * 100).toFixed(2))}% above the mark{caps.tpTrailPct > 0 ? '' : ' (off)'}.
+          High-volatility sleeve: {caps.highVolSharePct > 0 ? `${caps.highVolSharePct}% of equity may go to candidates scoring ≥ ${caps.highVolScoreMin} with ATR(4h) ≥ ${caps.highVolAtrPct}% and R:R ≥ ${caps.highVolMinRR}` : 'off'}.
         </div>
       </Card>
 

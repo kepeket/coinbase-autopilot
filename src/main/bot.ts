@@ -13,7 +13,7 @@ import { LlmService } from './services/llm'
 import { ApprovalService } from './services/approvals'
 import { mergeSettings } from '../shared/defaults'
 import { floorToIncrement } from '../shared/money'
-import { emaSeries, rsiSeries, atrSeries } from '../shared/indicators'
+import { ema, emaSeries, rsiSeries, atrSeries } from '../shared/indicators'
 import type {
   AuthStatus,
   BotStatus,
@@ -260,6 +260,14 @@ export class Bot {
     caps.tpAtrMult = Math.min(10, Math.max(0.25, Number(caps.tpAtrMult) || 2))
     const tpTrail = Number(caps.tpTrailPct)
     caps.tpTrailPct = !Number.isFinite(tpTrail) || tpTrail <= 0 ? 0 : Math.min(0.5, Math.max(0.001, tpTrail))
+    const hvShare = Number(caps.highVolSharePct)
+    caps.highVolSharePct = Number.isFinite(hvShare) ? Math.min(100, Math.max(0, hvShare)) : 10
+    const hvMinRR = Number(caps.highVolMinRR)
+    caps.highVolMinRR = Number.isFinite(hvMinRR) ? Math.min(10, Math.max(0, hvMinRR)) : 0.7
+    const hvAtr = Number(caps.highVolAtrPct)
+    caps.highVolAtrPct = Number.isFinite(hvAtr) ? Math.min(50, Math.max(0.1, hvAtr)) : 3
+    const hvScore = Number(caps.highVolScoreMin)
+    caps.highVolScoreMin = Number.isFinite(hvScore) ? Math.min(100, Math.max(0, hvScore)) : 85
     caps.trailPct = Math.min(0.5, Math.max(0.005, Number(caps.trailPct) || 0.08))
     caps.trailMinStepPct = Math.min(0.5, Math.max(0.001, Number(caps.trailMinStepPct) || 0.01))
     caps.trailThrottleSec = Math.max(0, Number(caps.trailThrottleSec) || 0)
@@ -329,7 +337,7 @@ export class Bot {
     }
   }
 
-  /** Pause new entries/adds after a loss or breaker for cooldownMinutes; exits and stops keep working. */
+  /** Pause new entries/adds after the daily breaker / overdrive floor breach; exits and stops keep working. */
   private startCooldown(
     reason: string,
     opts: { product?: string; pnl?: number | null; at?: number; scope?: DecisionScope } = {}
@@ -374,54 +382,85 @@ export class Bot {
     }
   }
 
-  /** Start cooldown after an exit that realized a loss (paper P&L exact; live estimated from mark/basis). */
-  private noteExitForCooldown(intent: Intent, actualPnl?: number): void {
-    if (intent.kind !== 'exit.toUsdc' && intent.kind !== 'exit.market') return
-    let pnl = actualPnl
-    let basisUnknown = false
-    if (pnl == null) {
-      const pos = this.snapshot.positions.find((p) => p.product === intent.product)
-      const qty = Number(intent.params.baseSize || pos?.qty || 0)
-      if (pos && pos.avgEntry != null && pos.mark != null && qty > 0) {
-        pnl = (pos.mark * (1 - this.fees.taker) - pos.avgEntry) * qty
-      } else {
-        basisUnknown = true
-      }
-    }
-    if (pnl != null && pnl < 0) {
-      this.startCooldown('losing exit', { product: intent.product, pnl })
-    } else if (basisUnknown) {
-      // No cost basis for old/unlisted holdings: conservatively treat a bot/protective exit as a loss event.
-      this.startCooldown('exit (cost basis unknown)', { product: intent.product })
+  // ---------------- market regime & sleeve tracking ----------------
+
+  private async marketRegime(): Promise<{ riskOff: boolean; close: number | null; ema50: number | null }> {
+    try {
+      const candles = await this.market.candles('BTC-USDC', '1h', { minBars: 50, limit: 60 })
+      if (!candles.length) return { riskOff: false, close: null, ema50: null }
+      const closes = candles.map((c) => c.close)
+      const ema50 = ema(closes, 50)
+      const close = closes[closes.length - 1] ?? null
+      return { riskOff: ema50 != null && close != null && close < ema50, close, ema50 }
+    } catch {
+      return { riskOff: false, close: null, ema50: null }
     }
   }
 
-  /** Detect live protective stop-loss fills (server-side orders) from newly fetched fills. */
-  private detectLossFromFills(fills: FillRow[], prevPositions: Map<string, PositionRow>): void {
-    let worst: { product: string; pnl: number | null } | null = null
-    for (const f of fills) {
-      if (String(f.side).toUpperCase() !== 'SELL') continue
-      const order = f.orderId ? this.db.getOrder(f.orderId) : null
-      if (!order) continue
-      const type = String(order.type || '').toUpperCase()
-      if (type !== 'STOP_LIMIT' && type !== 'TAKE_PROFIT_STOP_LOSS') continue
-      // Bracket take-profit leg fills near its limit price → profit-taking, no cooldown.
-      if (type === 'TAKE_PROFIT_STOP_LOSS' && order.limitPrice != null && f.price >= order.limitPrice * 0.999) continue
-      const prev = prevPositions.get(f.productId)
-      const avg = prev?.avgEntry ?? this.computeAvgEntry(f.productId)
-      let pnl: number | null = null
-      if (avg != null && avg > 0) {
-        pnl = f.price * f.size - f.commission - avg * f.size
-        if (pnl >= 0) continue // profit-locking trailing stop
-      }
-      if (!worst || (pnl != null && (worst.pnl == null || pnl < worst.pnl))) {
-        worst = { product: f.productId, pnl }
+  private logMarketRegime(cycleId: string | null, regime: { riskOff: boolean; close: number | null; ema50: number | null }): void {
+    const bs = this.getBotState()
+    const prev = bs.marketRiskOff
+    if (prev === regime.riskOff) return
+    bs.marketRiskOff = regime.riskOff
+    this.db.kvSet('bot_state', bs)
+    if (prev === undefined && !regime.riskOff) return
+    const details = `BTC-USDC 1h ${regime.close != null ? regime.close.toFixed(2) : '?'} vs EMA50 ${regime.ema50 != null ? regime.ema50.toFixed(2) : '?'}`
+    this.logDecision(
+      cycleId,
+      regime.riskOff ? 'market.risk_off' : 'market.risk_on',
+      regime.riskOff
+        ? `Market risk-off: ${details} — new entries paused until BTC reclaims EMA50`
+        : `Market risk-on: ${details} — new entries allowed again`,
+      { close: regime.close, ema50: regime.ema50 },
+      this.accountScope()
+    )
+  }
+
+  private entrySleeves(): Record<string, string> {
+    return this.db.kvGet<Record<string, string>>('entry_sleeves') || {}
+  }
+
+  private positionSleeves(): Record<string, string> {
+    return this.db.kvGet<Record<string, string>>('position_sleeves') || {}
+  }
+
+  /** Tag a successfully executed entry; the sleeve is transferred to the position once filled. */
+  private noteEntrySleeve(product: string | undefined, sleeve?: 'highVol' | 'standard'): void {
+    if (!product) return
+    const es = this.entrySleeves()
+    const ps = this.positionSleeves()
+    if (sleeve === 'highVol') es[product] = 'highVol'
+    else {
+      delete es[product]
+      delete ps[product]
+    }
+    this.db.kvSet('entry_sleeves', es)
+    this.db.kvSet('position_sleeves', ps)
+  }
+
+  /** Move pending entry sleeves onto live positions, drop stale tags, and stamp PositionView.sleeve. */
+  private reconcileSleeves(positions: PositionView[], openOrders: OrderView[]): void {
+    const es = this.entrySleeves()
+    const ps = this.positionSleeves()
+    for (const p of positions) {
+      if (es[p.product]) {
+        ps[p.product] = es[p.product]
+        delete es[p.product]
       }
     }
-    if (worst) {
-      const w = worst as { product: string; pnl: number | null }
-      this.startCooldown('stop-loss fill', { product: w.product, pnl: w.pnl })
+    const posSet = new Set(positions.map((p) => p.product))
+    for (const product of Object.keys(ps)) {
+      if (!posSet.has(product)) delete ps[product]
     }
+    for (const product of Object.keys(es)) {
+      const hasOpenBuy = openOrders.some((o) => o.productId === product && o.side === 'BUY' && o.status === 'OPEN')
+      if (!hasOpenBuy) delete es[product]
+    }
+    for (const p of positions) {
+      p.sleeve = ps[p.product] === 'highVol' ? 'highVol' : undefined
+    }
+    this.db.kvSet('entry_sleeves', es)
+    this.db.kvSet('position_sleeves', ps)
   }
 
   // ---------------- reconcile ----------------
@@ -482,8 +521,7 @@ export class Bot {
     if (Date.now() - this.lastFillsFetch > 60_000) {
       try {
         const rawFills = await this.adapter.fills()
-        const addedFills = this.db.saveFills(rawFills.map(mapFill))
-        if (addedFills.length) this.detectLossFromFills(addedFills, prevPositions)
+        this.db.saveFills(rawFills.map(mapFill))
         this.lastFillsFetch = Date.now()
       } catch {
         /* ignore fills fetch errors */
@@ -561,6 +599,7 @@ export class Bot {
     for (const p of prevPositions.keys()) {
       if (!positions.find((x) => x.product === p)) this.db.deletePosition(p)
     }
+    this.reconcileSleeves(positions, openOrders)
     const equity = usdcAvail + usdcHold + invested
     return {
       connected: true,
@@ -601,7 +640,6 @@ export class Bot {
     const events = this.paper.processMarks(quotes, this.fees)
     for (const ev of events) {
       this.logDecision(null, 'paper.exit', `Paper ${ev.reason.toUpperCase()} fill ${ev.product} ${ev.qty} @ ${ev.price} — P&L ${ev.pnl.toFixed(4)} USDC`, ev, 'paper')
-      if (ev.pnl < 0) this.startCooldown('paper stop-loss', { product: ev.product, pnl: ev.pnl, scope: 'paper' })
     }
     const positions: PositionView[] = this.paper.getPositions().map((p) => {
       const mark = quotes.get(p.product)?.bid ?? null
@@ -618,7 +656,8 @@ export class Bot {
         stopPrice: p.stopPrice,
         stopLimit: p.stopLimit,
         tpPrice: p.tpPrice,
-        trailing: { hwm: p.hwm, lastMoveAt: p.lastMoveAt, trailPct: p.trailPct }
+        trailing: { hwm: p.hwm, lastMoveAt: p.lastMoveAt, trailPct: p.trailPct },
+        sleeve: p.sleeve === 'highVol' ? 'highVol' : undefined
       }
     })
     const invested = positions.reduce((s, p) => s + p.marketValue, 0)
@@ -766,6 +805,9 @@ export class Bot {
           }
         }
 
+        const regime = await this.marketRegime()
+        this.logMarketRegime(cycleId, regime)
+
         let candidates = this.candidates
         try {
           candidates = await this.analysis.runScan(settings, {
@@ -791,6 +833,7 @@ export class Bot {
           products: this.snapshot.products,
           pendingKeys,
           cooldownUntil: cooldownUntil || undefined,
+          marketRiskOff: regime.riskOff,
           now: Date.now()
         })
 
@@ -828,7 +871,8 @@ export class Bot {
             positions: this.snapshot.positions,
             openOrders: this.snapshot.openOrders,
             products: this.snapshot.products,
-            cooldownUntil: this.activeCooldownUntil() || undefined
+            cooldownUntil: this.activeCooldownUntil() || undefined,
+            marketRiskOff: regime.riskOff
           })
           if (risk.decision === 'forbidden') {
             this.logDecision(cycleId, 'intent.forbidden', `${intent.summary || intent.reason} — ${risk.reasons.join('; ')}`, { intent, risk })
@@ -871,8 +915,8 @@ export class Bot {
             this.lastErrorSource = 'cycle'
             if (intent.kind === 'exit.toUsdc') allExitsOk = false
           }
-          if (res.ok && (intent.kind === 'exit.toUsdc' || intent.kind === 'exit.market') && !protectiveEvent) {
-            this.noteExitForCooldown(intent, res.pnl)
+          if (res.ok && !this.snapshot.paper && intent.kind === 'entry.new' && intent.product) {
+            this.noteEntrySleeve(intent.product, intent.meta?.sleeve === 'highVol' ? 'highVol' : 'standard')
           }
           if (res.ok && intent.kind === 'stop.ratchet' && intent.product) {
             const row = this.db.listPositions().find((p) => p.product === intent.product)
@@ -999,6 +1043,7 @@ export class Bot {
       return { ok: true, message: 'denied' }
     }
     await this.reconcile()
+    const regime = await this.marketRegime()
     const riskContext = () => ({
       settings: this.settings,
       fees: this.fees,
@@ -1007,7 +1052,8 @@ export class Bot {
       positions: this.snapshot.positions,
       openOrders: this.snapshot.openOrders,
       products: this.snapshot.products,
-      cooldownUntil: this.activeCooldownUntil() || undefined
+      cooldownUntil: this.activeCooldownUntil() || undefined,
+      marketRiskOff: regime.riskOff
     })
     let intent = a.intent
     let risk = this.risk.validate(intent, riskContext())
@@ -1075,7 +1121,9 @@ export class Bot {
         : null)
     this.db.updateApproval(id, { status: 'approved', decisionNote, decidedAt: new Date().toISOString(), error: null })
     this.logDecision(null, 'approval.approved', `Approved: ${intent.summary || intent.reason} — ${res.message}`, { approvalId: id, intent }, aScope)
-    this.noteExitForCooldown(intent, res.pnl)
+    if (!this.snapshot.paper && intent.kind === 'entry.new' && intent.product) {
+      this.noteEntrySleeve(intent.product, intent.meta?.sleeve === 'highVol' ? 'highVol' : 'standard')
+    }
     if (intent.kind === 'exit.toUsdc' && this.dayState) {
       const bs = this.db.kvGet<any>('bot_state') || {}
       bs.breakerDate = this.dayState.date
@@ -1170,7 +1218,6 @@ export class Bot {
     }
     const res = await this.execution.execute(intent, { fees: this.fees, paper: this.snapshot.paper, bestBid: pos.mark ?? undefined })
     this.logDecision(null, res.ok ? 'intent.executed' : 'intent.failed', `${intent.summary} — ${res.message}`, { intent, res })
-    if (res.ok) this.noteExitForCooldown(intent, res.pnl)
     await this.reconcile()
     this.recordEquitySnapshot(true)
     this.onChange()
@@ -1421,8 +1468,9 @@ export class Bot {
       d
         ? `Day ${d.date}: pnl ${d.pnlNet.toFixed(2)} USDC (${d.pnlPct.toFixed(2)}%), goal ${d.goalUsdc.toFixed(2)} USDC, status ${d.goalStatus}, overdrive ${d.overdrive}, breakerAlreadyTriggeredEarlierToday=${d.breakerTriggered}${cd.active ? `, cooldown ACTIVE (${cd.minutesRemaining}m remaining: ${cd.reason ?? 'loss'})` : ', cooldown inactive — new entries are allowed'}`
         : 'Day stats unavailable',
-      `Positions: ${this.snapshot.positions.length ? this.snapshot.positions.map((p) => `${p.product} qty=${p.qty} mark=${p.mark} stop=${p.stopPrice ?? 'none'} tp=${p.tpPrice ?? 'none'}`).join(' | ') : 'none'}`,
-      `Open orders: ${this.snapshot.openOrders.length}`
+      `Positions: ${this.snapshot.positions.length ? this.snapshot.positions.map((p) => `${p.product} qty=${p.qty} mark=${p.mark} stop=${p.stopPrice ?? 'none'} tp=${p.tpPrice ?? 'none'}${p.sleeve === 'highVol' ? ' sleeve=highVol' : ''}`).join(' | ') : 'none'}`,
+      `Open orders: ${this.snapshot.openOrders.length}`,
+      `Market regime: BTC-USDC 1h below EMA50 riskOff=${this.getBotState().marketRiskOff === true}`
     ]
     return parts.join('\n')
   }

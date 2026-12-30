@@ -87,17 +87,17 @@ Autopilot watches the market, turns fee-aware signals into trade proposals, and 
 ### Risk, goals & cooldowns
 
 - **Policy matrix** per action: `auto`, `approval` or `forbidden`.
-- **Risk caps** on positions, % equity per position, order size, daily loss, minimum score and R:R.
+- **Risk caps** on positions, % equity per position, order size, daily loss, minimum score and R:R — plus an optional **high-volatility sleeve** (% of equity allowed to take high-score, high-ATR setups at a lower R:R gate).
 - **Daily goal** (default 6% of equity or a fixed USDC amount) measured mark-to-market, net of fees, on a UTC day.
 - **Overdrive** after the goal: tighter trail, smaller new entries and an optional equity floor.
 - **Daily loss breaker:** exits tradable positions to USDC and starts a cooldown instead of writing off the whole day.
-- **Post-loss cooldown:** pauses only new entries/adds; exits, ratchets and take-profits remain active, and entries resume automatically when the timer ends.
+- **Market risk-off gate:** pauses new entries/adds while BTC-USDC trades below its 1h EMA50; entries resume automatically when it reclaims it. Ordinary stop-loss fills no longer trigger a trade-level cooldown — the breaker/floor cooldown remains.
 - **Monthly compound tracker:** calendar-month pace, surplus/deficit versus plan, and how prior over-performance offsets missed days.
 
 ### Approvals, assistant & audit
 
 - **Approvals inbox** with expiry, order preview, account scope and an advisory LLM classifier.
-- Approving re-validates policy limits, cooldown, mode and expiry on the backend before executing — and each approval is single-flight locked, even across desktop and phone.
+- Approving re-validates policy limits, cooldown, market regime, mode and expiry, refreshes the quote/preview (re-pricing a stale post-only limit to the live bid) on the backend before executing — and each approval is single-flight locked, even across desktop and phone.
 - Optional **natural-language chat** (via `opencode`) proposes settings changes as inspectable patches; `mode` and `killSwitch` are never LLM-editable.
 - Local **SQLite** stores settings, snapshots, orders, fills, decisions and audit history. Paper and production trails are isolated by account scope.
 - 14-day **history backfill** reconstructs past day stats and the equity curve from Coinbase fills and daily closes.

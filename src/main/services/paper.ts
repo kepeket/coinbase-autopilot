@@ -12,6 +12,7 @@ export interface PaperPosition {
   hwm: number
   lastMoveAt?: number
   trailPct?: number
+  sleeve?: 'highVol' | 'standard'
 }
 
 export interface PaperState {
@@ -90,10 +91,12 @@ export class PaperBroker {
         this.state.cash -= cost
         const existing = this.state.positions[product]
         const avgEntry = price * (1 + fees.maker)
+        const sleeve = intent.meta?.sleeve === 'highVol' ? 'highVol' : 'standard'
         if (existing) {
           const totQty = existing.qty + qty
           existing.avgEntry = (existing.avgEntry * existing.qty + avgEntry * qty) / totQty
           existing.qty = totQty
+          existing.sleeve = sleeve
         } else {
           this.state.positions[product] = {
             product,
@@ -103,7 +106,8 @@ export class PaperBroker {
             stopLimit: null,
             tpPrice: intent.params.takeProfitPrice ?? null,
             hwm: price,
-            lastMoveAt: now
+            lastMoveAt: now,
+            sleeve
           }
         }
         const orderId = `PAPER-${randomUUID().slice(0, 8)}`

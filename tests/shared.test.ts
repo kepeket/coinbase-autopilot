@@ -618,6 +618,102 @@ describe('dust positions', () => {
       risk.validate({ ...tpIntent!, params: { takeProfitPrice: 1.019 } }, ctx).decision
     ).toBe('approval') // lowering TP requires approval
   })
+
+  it('routes low-R:R high-volatility candidates through a capped aggressive sleeve', () => {
+    const strategy = new StrategyEngine()
+    const basePolicy = createDefaultPolicy()
+    const hvSettings = mergeSettings({
+      policy: {
+        ...basePolicy,
+        caps: {
+          ...basePolicy.caps,
+          minRiskReward: 1.4,
+          minScore: 60,
+          maxPositions: 12,
+          maxPositionPct: 50,
+          highVolSharePct: 10,
+          highVolMinRR: 0.7,
+          highVolAtrPct: 3,
+          highVolScoreMin: 85
+        }
+      }
+    }) as Settings
+    const hvCandidate = {
+      ...candidate,
+      score: 92,
+      flags: ['low-rr'],
+      metrics: { atrPct4h: 3.5 },
+      proposal: { ...candidate.proposal, riskReward: 0.8 }
+    } as unknown as Candidate
+    const productsWithSol = new Map(products)
+    productsWithSol.set('SOL-USDC', { ...product, product_id: 'SOL-USDC' })
+    const inputBase = {
+      fees,
+      day: { ...day, startEquity: 100, equity: 100, goalUsdc: 6 },
+      positions: [],
+      openOrders: [],
+      candidates: [hvCandidate],
+      usdcAvailable: 100,
+      equity: 100,
+      products,
+      pendingKeys: new Set<string>(),
+      now: Date.now()
+    }
+    const out = strategy.build({ ...inputBase, settings: hvSettings })
+    const intent = out.intents.find((i) => i.kind === 'entry.new' && i.product === 'HOME-USDC')
+    expect(intent).toBeTruthy()
+    expect(intent!.meta?.sleeve).toBe('highVol')
+    expect(Number(intent!.params.orderUsdc)).toBeLessThanOrEqual(10) // 10% equity sleeve, not the 50% standard budget
+
+    // Sleeve disabled -> the same low-R:R candidate is blocked.
+    const offSettings = mergeSettings({
+      policy: { ...hvSettings.policy, caps: { ...hvSettings.policy.caps, highVolSharePct: 0 } }
+    }) as Settings
+    expect(strategy.build({ ...inputBase, settings: offSettings }).intents).toHaveLength(0)
+
+    // Sleeve already full -> aggressive candidate is blocked.
+    const solPos = {
+      ...real,
+      product: 'SOL-USDC',
+      base: 'SOL',
+      qty: 10,
+      mark: 1,
+      marketValue: 10,
+      sleeve: 'highVol' as const
+    }
+    const fullOut = strategy.build({
+      ...inputBase,
+      settings: hvSettings,
+      products: productsWithSol,
+      positions: [solPos]
+    })
+    expect(fullOut.intents.filter((i) => i.kind === 'entry.new')).toHaveLength(0)
+  })
+
+  it('risk rejects entries during market risk-off', () => {
+    const risk = new RiskService()
+    const ctx = {
+      settings: cappedSettings,
+      fees,
+      usdcAvailable: 100,
+      equity: 200,
+      products,
+      openOrders: [],
+      positions: [],
+      marketRiskOff: true
+    }
+    const intent = {
+      kind: 'entry.new' as const,
+      product: 'HOME-USDC',
+      params: { baseSize: 100, limitPrice: 0.0156, takeProfitPrice: 0.016, stopTriggerPrice: 0.015 },
+      reason: 'test',
+      summary: 'test'
+    }
+    expect(risk.validate(intent, ctx)).toMatchObject({
+      decision: 'forbidden',
+      reasons: expect.arrayContaining(['market risk-off: BTC-USDC below its 1h EMA50'])
+    })
+  })
 })
 
 describe('day display status', () => {

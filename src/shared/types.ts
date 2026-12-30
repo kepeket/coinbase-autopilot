@@ -40,6 +40,14 @@ export interface PolicyCaps {
   tpAtrMult: number
   /** Trailing take-profit distance above current mark (fraction, 0 = disabled). Ratchets up only. */
   tpTrailPct: number
+  /** % of equity reserved for the aggressive high-volatility sleeve (0 = off). */
+  highVolSharePct: number
+  /** Lower R:R gate inside the high-volatility sleeve. */
+  highVolMinRR: number
+  /** Minimum ATR(4h) % to qualify for the high-volatility sleeve. */
+  highVolAtrPct: number
+  /** Minimum candidate score inside the high-volatility sleeve. */
+  highVolScoreMin: number
   trailPct: number
   trailMinStepPct: number
   trailThrottleSec: number
@@ -167,6 +175,8 @@ export interface PositionView {
   tpOrderId?: string
   tpPrice?: number | null
   trailing?: { hwm: number; lastMoveAt?: number; trailPct?: number }
+  /** Set when the position was opened by the aggressive high-volatility sleeve. */
+  sleeve?: 'highVol' | 'standard'
 }
 
 export interface OrderView {

@@ -229,8 +229,55 @@ describe('approval single-flight', () => {
   }, 30000)
 })
 
-describe('post-loss cooldown', () => {
-  it('paper stop-loss starts cooldown, blocks new entries, then resumes the same day after cooldown (breaker included)', async () => {
+describe('cooldowns and market regime', () => {
+  it('a single stop-loss no longer starts a cooldown; the bot can re-enter the rebound', async () => {
+    const { db, adapter, bot, lastClose } = makeBot()
+    bot.updateSettings({
+      mode: 'paper',
+      policy: {
+        ...bot.settings.policy,
+        caps: {
+          ...bot.settings.policy.caps,
+          minRiskReward: 1.0,
+          tpAtrMult: 2.5,
+          minScore: 50,
+          maxPositions: 2,
+          trailPct: 0.08,
+          trailMinStepPct: 0.001,
+          trailThrottleSec: 0,
+          dailyLossPct: 50,
+          cooldownMinutes: 60,
+          highVolSharePct: 0
+        }
+      }
+    })
+    await bot.reconcile()
+    await bot.runCycle()
+    const pending = bot.getState().approvals.filter((a) => a.status === 'pending')
+    expect(pending).toHaveLength(1)
+    expect((await bot.decideApproval(pending[0].id, 'approve')).ok).toBe(true)
+    const stop = bot.getState().positions[0].stopPrice!
+    // stop-loss exit on the next mark
+    adapter.bid = Number((stop * 0.95).toFixed(4))
+    adapter.ask = Number((adapter.bid * 1.0009).toFixed(4))
+    bot.invalidateQuotes()
+    await bot.reconcile()
+    const stAfterStop = bot.getState()
+    expect(stAfterStop.positions).toHaveLength(0)
+    expect(stAfterStop.cooldown.active).toBe(false)
+    expect(stAfterStop.decisions.some((d) => d.kind === 'cooldown.start')).toBe(false)
+    // price rebounds to a valid setup -> a fresh entry approval is created immediately (no 60m lockout)
+    adapter.bid = Number(lastClose.toFixed(4))
+    adapter.ask = Number((adapter.bid * 1.0009).toFixed(4))
+    bot.invalidateQuotes()
+    await bot.runCycle()
+    const stRebound = bot.getState()
+    expect(stRebound.cooldown.active).toBe(false)
+    expect(stRebound.approvals.filter((a) => a.status === 'pending')).toHaveLength(1)
+    db.close()
+  }, 30000)
+
+  it('the daily loss breaker still starts cooldown and blocks entries until it expires', async () => {
     const { db, adapter, bot, lastClose } = makeBot()
     bot.updateSettings({
       mode: 'paper',
@@ -246,7 +293,8 @@ describe('post-loss cooldown', () => {
           trailMinStepPct: 0.001,
           trailThrottleSec: 0,
           dailyLossPct: 0.5,
-          cooldownMinutes: 60
+          cooldownMinutes: 60,
+          highVolSharePct: 0
         }
       }
     })
@@ -254,38 +302,26 @@ describe('post-loss cooldown', () => {
     await bot.runCycle()
     const pending = bot.getState().approvals.filter((a) => a.status === 'pending')
     expect(pending).toHaveLength(1)
-    const decided = await bot.decideApproval(pending[0].id, 'approve')
-    expect(decided.ok).toBe(true)
-    const st1 = bot.getState()
-    expect(st1.positions).toHaveLength(1)
-    const stop = st1.positions[0].stopPrice!
-    expect(stop).toBeGreaterThan(0)
-
-    // Price falls through the paper stop → losing exit → cooldown starts (outside a control cycle).
+    expect((await bot.decideApproval(pending[0].id, 'approve')).ok).toBe(true)
+    const stop = bot.getState().positions[0].stopPrice!
     adapter.bid = Number((stop * 0.95).toFixed(4))
     adapter.ask = Number((adapter.bid * 1.0009).toFixed(4))
     bot.invalidateQuotes()
     await bot.reconcile()
-    const st2 = bot.getState()
-    expect(st2.positions).toHaveLength(0)
-    expect(st2.cooldown.active).toBe(true)
-    expect(st2.cooldown.minutesRemaining).toBeGreaterThan(50)
-    expect(st2.cooldown.reason).toBe('paper stop-loss')
-    expect(st2.decisions.some((d) => d.kind === 'cooldown.start' && /paper stop-loss/.test(d.summary))).toBe(true)
-
-    // While cooling down, no new entry approval is created (even though the day loss breaker also triggers).
     await bot.runCycle()
     const stBlocked = bot.getState()
     expect(stBlocked.approvals.filter((a) => a.status === 'pending')).toHaveLength(0)
     expect(stBlocked.cooldown.active).toBe(true)
+    expect(stBlocked.cooldown.reason).toBe('daily loss breaker')
     expect(stBlocked.day?.breakerTriggered).toBe(true)
-    expect(stBlocked.decisions.some((d) => d.kind === 'cooldown.active')).toBe(true)
+    expect(stBlocked.decisions.some((d) => d.kind === 'cooldown.start' && /daily loss breaker/.test(d.summary))).toBe(true)
+    await bot.runCycle()
+    expect(bot.getState().decisions.some((d) => d.kind === 'cooldown.active')).toBe(true)
 
-    // Timer elapses → automatic resume on the same UTC day (no day-long halt).
+    // Timer elapses -> automatic resume on the same UTC day.
     const bs = db.kvGet<any>('bot_state') || {}
     bs.cooldownUntil = Date.now() - 1000
     db.kvSet('bot_state', bs)
-    // price recovers to a setup-friendly level so the scanner proposes a candidate again
     adapter.bid = Number(lastClose.toFixed(4))
     adapter.ask = Number((adapter.bid * 1.0009).toFixed(4))
     bot.invalidateQuotes()
@@ -294,102 +330,72 @@ describe('post-loss cooldown', () => {
     expect(st3.cooldown.active).toBe(false)
     expect(st3.decisions.some((d) => d.kind === 'cooldown.end')).toBe(true)
     expect(st3.day?.breakerTriggered).toBe(true)
-    expect(st3.day?.date).toBe(new Date().toISOString().slice(0, 10))
     expect(st3.approvals.filter((a) => a.status === 'pending')).toHaveLength(1)
     db.close()
   }, 30000)
 
-  it('live stop-loss fill starts production cooldown, take-profit fill does not', async () => {
-    // Stop-limit fill → loss cooldown
-    const a = makeBot()
-    a.adapter.accounts = [{ currency: 'USDC', available_balance: { value: '100' }, hold: { value: '0' } }]
-    a.adapter.openOrdersList = [
-      {
-        order_id: 'stop-1',
-        product_id: 'TEST-USDC',
-        side: 'SELL',
-        order_type: 'STOP_LIMIT',
-        status: 'OPEN',
-        order_configuration: {
-          stop_limit_stop_limit_gtc: { base_size: '10', limit_price: '1.0', stop_price: '1.05', stop_direction: 'STOP_DIRECTION_STOP_DOWN' }
+  it('live stop-loss and take-profit fills do not start a cooldown', async () => {
+    for (const tp of [false, true]) {
+      const b = makeBot()
+      b.adapter.accounts = [{ currency: 'USDC', available_balance: { value: '100' }, hold: { value: '0' } }]
+      b.adapter.openOrdersList = [
+        {
+          order_id: tp ? 'tp-1' : 'stop-1',
+          product_id: 'TEST-USDC',
+          side: 'SELL',
+          order_type: tp ? 'TAKE_PROFIT_STOP_LOSS' : 'STOP_LIMIT',
+          status: 'OPEN',
+          order_configuration: tp
+            ? { trigger_bracket_gtc: { base_size: '10', limit_price: '1.2', stop_trigger_price: '1.0' } }
+            : { stop_limit_stop_limit_gtc: { base_size: '10', limit_price: '1.0', stop_price: '1.05', stop_direction: 'STOP_DIRECTION_STOP_DOWN' } }
         }
-      }
-    ]
-    a.adapter.fillsList = [
-      {
-        trade_id: 'fill-stop',
-        order_id: 'stop-1',
-        product_id: 'TEST-USDC',
-        side: 'SELL',
-        price: '1.0',
-        size: '10',
-        commission: '0.05',
-        trade_time: new Date().toISOString(),
-        liquidity_indicator: 'TAKER'
-      }
-    ]
-    a.bot.updateSettings({ mode: 'dryrun' })
-    await a.bot.reconcile()
-    const st = a.bot.getState()
-    expect(st.cooldown.active).toBe(true)
-    expect(st.cooldown.reason).toBe('stop-loss fill')
-    expect(st.cooldown.product).toBe('TEST-USDC')
-    expect(st.decisions.some((d) => d.kind === 'cooldown.start' && d.scope === 'production')).toBe(true)
-    a.db.close()
-
-    // Take-profit bracket fill (at its limit price) → no cooldown
-    const b = makeBot()
-    b.adapter.accounts = [{ currency: 'USDC', available_balance: { value: '100' }, hold: { value: '0' } }]
-    b.adapter.openOrdersList = [
-      {
-        order_id: 'tp-1',
-        product_id: 'TEST-USDC',
-        side: 'SELL',
-        order_type: 'TAKE_PROFIT_STOP_LOSS',
-        status: 'OPEN',
-        order_configuration: {
-          trigger_bracket_gtc: { base_size: '10', limit_price: '1.2', stop_trigger_price: '1.0' }
+      ]
+      b.adapter.fillsList = [
+        {
+          trade_id: tp ? 'fill-tp' : 'fill-stop',
+          order_id: tp ? 'tp-1' : 'stop-1',
+          product_id: 'TEST-USDC',
+          side: 'SELL',
+          price: tp ? '1.2' : '1.0',
+          size: '10',
+          commission: tp ? '0.03' : '0.05',
+          trade_time: new Date().toISOString(),
+          liquidity_indicator: tp ? 'MAKER' : 'TAKER'
         }
-      }
-    ]
-    b.adapter.fillsList = [
-      {
-        trade_id: 'fill-tp',
-        order_id: 'tp-1',
-        product_id: 'TEST-USDC',
-        side: 'SELL',
-        price: '1.2',
-        size: '10',
-        commission: '0.03',
-        trade_time: new Date().toISOString(),
-        liquidity_indicator: 'MAKER'
-      }
-    ]
-    b.bot.updateSettings({ mode: 'dryrun' })
-    await b.bot.reconcile()
-    const stb = b.bot.getState()
-    expect(stb.cooldown.active).toBe(false)
-    expect(stb.decisions.some((d) => d.kind === 'cooldown.start')).toBe(false)
-    b.db.close()
+      ]
+      b.bot.updateSettings({ mode: 'dryrun' })
+      await b.bot.reconcile()
+      const st = b.bot.getState()
+      expect(st.cooldown.active).toBe(false)
+      expect(st.decisions.some((d) => d.kind === 'cooldown.start')).toBe(false)
+      b.db.close()
+    }
   }, 30000)
 
-  it('cooldownMinutes = 0 disables the cooldown after a loss', async () => {
+  it('blocks new entries when BTC-USDC is below its 1h EMA50 (market risk-off) and resumes on reclaim', async () => {
     const { db, adapter, bot } = makeBot()
-    bot.updateSettings({ mode: 'paper', policy: { ...bot.settings.policy, caps: { ...bot.settings.policy.caps, cooldownMinutes: 0 } } })
+    const origCandles = adapter.candles.bind(adapter)
+    const now = Math.floor(Date.now() / 1000)
+    const downCandles = Array.from({ length: 120 }, (_, i) => {
+      const close = 2 * Math.pow(0.997, i)
+      const open = i === 0 ? 2 : 2 * Math.pow(0.997, i - 1)
+      return { start: now - (120 - i) * 3600, open, high: Math.max(open, close) * 1.001, low: Math.min(open, close) * 0.999, close, volume: 1000 }
+    })
+    adapter.candles = async (product: string, granularity: string) =>
+      product === 'BTC-USDC' && granularity === '1h' ? downCandles : origCandles(product, granularity)
     await bot.reconcile()
     await bot.runCycle()
-    const pending = bot.getState().approvals.filter((a) => a.status === 'pending')
-    expect(pending).toHaveLength(1)
-    await bot.decideApproval(pending[0].id, 'approve')
-    const stop = bot.getState().positions[0].stopPrice!
-    adapter.bid = Number((stop * 0.95).toFixed(4))
-    adapter.ask = Number((adapter.bid * 1.0009).toFixed(4))
-    bot.invalidateQuotes()
-    await bot.reconcile()
-    const st = bot.getState()
-    expect(st.positions).toHaveLength(0)
-    expect(st.cooldown.active).toBe(false)
-    expect(st.decisions.some((d) => d.kind === 'cooldown.start')).toBe(false)
+    let st = bot.getState()
+    expect(st.approvals.filter((a) => a.status === 'pending')).toHaveLength(0)
+    expect(st.decisions.some((d) => d.kind === 'market.risk_off')).toBe(true)
+
+    // BTC reclaims EMA50 -> risk-on and the next cycle can queue an entry approval.
+    db.db.prepare("DELETE FROM candles WHERE product = 'BTC-USDC' AND granularity = '1h'").run()
+    adapter.candles = origCandles
+    await bot.runCycle()
+    st = bot.getState()
+    expect(st.decisions.some((d) => d.kind === 'market.risk_on')).toBe(true)
+    expect(st.approvals.filter((a) => a.status === 'pending')).toHaveLength(1)
     db.close()
   }, 30000)
 })

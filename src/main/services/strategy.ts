@@ -17,6 +17,8 @@ export interface StrategyInput {
   pendingKeys: Set<string>
   /** epoch ms; new entries/adds are skipped while now < cooldownUntil */
   cooldownUntil?: number
+  /** overall market risk-off (e.g. BTC below 1h EMA50): new entries paused */
+  marketRiskOff?: boolean
   now: number
 }
 
@@ -122,55 +124,74 @@ export class StrategyEngine {
         !STABLECOINS.has(p.product.split('-')[0]) &&
         !isDustPosition(p, products.get(p.product))
     ).length
-    const coolingDown = !!input.cooldownUntil && input.now < input.cooldownUntil
+    const coolingDown = (!!input.cooldownUntil && input.now < input.cooldownUntil) || !!input.marketRiskOff
     if (input.candidates.length && managedCount < caps.maxPositions && !coolingDown) {
       // Dust does not block re-entry in the same product: a fresh entry merges with it.
       const held = new Set(
         positions.filter((p) => p.qty > 0 && !isDustPosition(p, products.get(p.product))).map((p) => p.product)
       )
       const openBuyProducts = new Set(openOrders.filter((o) => o.side === 'BUY' && o.status === 'OPEN').map((o) => o.productId))
-      let budget = Math.min(input.usdcAvailable, (input.equity * caps.maxPositionPct) / 100)
-      if (caps.maxOrderUsdc > 0) budget = Math.min(budget, caps.maxOrderUsdc)
-      if (overdrive) budget *= settings.policy.overdrive.sizeFactor
-      if (budget >= 1) {
-        for (const c of input.candidates) {
-          if (c.score < caps.minScore) break
-          if (held.has(c.product) || openBuyProducts.has(c.product)) continue
-          if (input.pendingKeys.has(`entry.new:${c.product}`)) continue
-          if (c.proposal.riskReward < caps.minRiskReward) continue
-          if (c.flags.includes('low-rr') || c.flags.includes('wide-stop') || c.flags.includes('parabolic')) continue
-          const prod = products.get(c.product)
-          if (!prod) continue
-          const priceInc = prod.price_increment || '0.000001'
-          const baseInc = prod.base_increment || '1'
-          const entry = floorToIncrement(c.proposal.entry, priceInc)
-          const size = affordableQty(budget, entry, fees.maker, baseInc)
-          const baseMin = Number(prod.base_min_size || baseInc)
-          const quoteMin = Number(prod.quote_min_size || 1)
-          if (size < baseMin) continue
-          if (size * entry < quoteMin) continue
-          const notional = size * entry
-          const takeProfit = c.proposal.takeProfit
-          const stop = c.proposal.stop
-          intents.push({
-            kind: 'entry.new',
-            product: c.product,
-            params: {
-              baseSize: size,
-              limitPrice: entry,
-              postOnly: true,
-              takeProfitPrice: takeProfit,
-              stopTriggerPrice: stop,
-              stopLimitPrice: c.proposal.stopLimit,
-              orderUsdc: notional,
-              sizeUsdc: notional
-            },
-            reason: `Score ${c.score}: ${c.reasons.slice(0, 4).join('; ')}`,
-            summary: `Buy ${size} ${c.product.split('-')[0]} @ ${entry} (TP ${takeProfit}, SL ${stop})`,
-            meta: { candidate: c, score: c.score }
-          })
-          break
-        }
+      const sizeFactor = overdrive ? settings.policy.overdrive.sizeFactor : 1
+      const capBudget = (raw: number) => {
+        let b = raw
+        if (caps.maxOrderUsdc > 0) b = Math.min(b, caps.maxOrderUsdc)
+        return b * sizeFactor
+      }
+      const stdBudget = capBudget(Math.min(input.usdcAvailable, (input.equity * caps.maxPositionPct) / 100))
+      const hvShare = Math.max(0, Number(caps.highVolSharePct) || 0)
+      const hvExposure = positions
+        .filter((p) => p.qty > 0 && p.sleeve === 'highVol' && !isDustPosition(p, products.get(p.product)))
+        .reduce((s, p) => s + (p.mark != null ? p.qty * p.mark : 0), 0)
+      const hvRemaining = Math.max(0, (input.equity * hvShare) / 100 - hvExposure)
+      const hvBudget = hvShare > 0 ? capBudget(Math.min(input.usdcAvailable, (input.equity * caps.maxPositionPct) / 100, hvRemaining)) : 0
+      for (const c of input.candidates) {
+        if (c.score < caps.minScore) break
+        if (held.has(c.product) || openBuyProducts.has(c.product)) continue
+        if (input.pendingKeys.has(`entry.new:${c.product}`)) continue
+        if (c.flags.includes('wide-stop') || c.flags.includes('parabolic')) continue
+        const atr4 = Number(c.metrics.atrPct4h) || 0
+        const standard =
+          !c.flags.includes('low-rr') && c.proposal.riskReward >= caps.minRiskReward && stdBudget >= 1
+        const highVol =
+          !standard &&
+          hvBudget >= 1 &&
+          c.score >= (Number(caps.highVolScoreMin) || 0) &&
+          atr4 >= (Number(caps.highVolAtrPct) || 0) &&
+          c.proposal.riskReward >= (Number(caps.highVolMinRR) || 0)
+        if (!standard && !highVol) continue
+        const route: 'standard' | 'highVol' = standard ? 'standard' : 'highVol'
+        const budget = route === 'highVol' ? hvBudget : stdBudget
+        const prod = products.get(c.product)
+        if (!prod) continue
+        const priceInc = prod.price_increment || '0.000001'
+        const baseInc = prod.base_increment || '1'
+        const entry = floorToIncrement(c.proposal.entry, priceInc)
+        const size = affordableQty(budget, entry, fees.maker, baseInc)
+        const baseMin = Number(prod.base_min_size || baseInc)
+        const quoteMin = Number(prod.quote_min_size || 1)
+        if (size < baseMin) continue
+        if (size * entry < quoteMin) continue
+        const notional = size * entry
+        const takeProfit = c.proposal.takeProfit
+        const stop = c.proposal.stop
+        intents.push({
+          kind: 'entry.new',
+          product: c.product,
+          params: {
+            baseSize: size,
+            limitPrice: entry,
+            postOnly: true,
+            takeProfitPrice: takeProfit,
+            stopTriggerPrice: stop,
+            stopLimitPrice: c.proposal.stopLimit,
+            orderUsdc: notional,
+            sizeUsdc: notional
+          },
+          reason: `${route === 'highVol' ? '[High-vol sleeve] ' : ''}Score ${c.score}: ${c.reasons.slice(0, 4).join('; ')}`,
+          summary: `Buy ${size} ${c.product.split('-')[0]} @ ${entry} (TP ${takeProfit}, SL ${stop})`,
+          meta: { candidate: c, score: c.score, ...(route === 'highVol' ? { sleeve: 'highVol' } : {}) }
+        })
+        break
       }
     }
 
