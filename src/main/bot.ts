@@ -12,6 +12,7 @@ import { PaperBroker, type PaperPosition } from './services/paper'
 import { LlmService } from './services/llm'
 import { ApprovalService } from './services/approvals'
 import { mergeSettings } from '../shared/defaults'
+import { floorToIncrement } from '../shared/money'
 import { emaSeries, rsiSeries, atrSeries } from '../shared/indicators'
 import type {
   AuthStatus,
@@ -919,6 +920,58 @@ export class Bot {
 
   // ---------------- approvals ----------------
 
+  /**
+   * Refresh an entry approval against the live book right before execution:
+   * - if the post-only limit would now cross the ask (price fell), re-price it to the current bid (never raises it);
+   * - always call Coinbase preview again and return the fresh preview so stale-order errors surface cleanly.
+   */
+  private async refreshEntryForExecution(
+    intent: Intent
+  ): Promise<{ intent: Intent; preview: Record<string, any>; repriced: boolean }> {
+    const product = intent.product
+    if (!product) throw new Error('missing product')
+    const params = intent.params || {}
+    const origLimit = Number(params.limitPrice)
+    const baseSize = Number(params.baseSize)
+    if (!(origLimit > 0) || !(baseSize > 0)) throw new Error('invalid entry intent')
+    const quote = await this.adapter.bestBidAsk(product)
+    if (!(quote.bid > 0) || !(quote.ask > 0)) throw new Error(`no fresh quote for ${product}`)
+    const prod = this.snapshot.products.get(product) || (await this.market.product(product).catch(() => null))
+    const priceInc = Number(prod?.price_increment) || 0.00000001
+    const postOnly = params.postOnly !== false
+    let newLimit = origLimit
+    if (postOnly && newLimit >= quote.ask) {
+      // BUY post-only must sit strictly below the ask; re-price only downward to the live bid.
+      let candidate = floorToIncrement(quote.bid, priceInc)
+      let guard = 0
+      while (candidate > 0 && candidate >= quote.ask && guard++ < 10) {
+        candidate = floorToIncrement(candidate - priceInc, priceInc)
+      }
+      if (!(candidate > 0) || candidate >= quote.ask) throw new Error(`could not derive a non-crossing post-only limit for ${product}`)
+      if (candidate < newLimit) newLimit = candidate
+    }
+    const repriced = Math.abs(newLimit - origLimit) > 1e-12
+    const nextIntent: Intent = repriced
+      ? {
+          ...intent,
+          params: { ...params, limitPrice: newLimit, orderUsdc: baseSize * newLimit, sizeUsdc: baseSize * newLimit },
+          summary: `Buy ${baseSize} ${product.split('-')[0]} @ ${newLimit} (TP ${params.takeProfitPrice}, SL ${params.stopTriggerPrice})`
+        }
+      : intent
+    const previewParams: Record<string, any> = {
+      product_id: product,
+      side: 'BUY',
+      type: 'limit',
+      base_size: String(baseSize),
+      limit_price: String(newLimit),
+      post_only: postOnly,
+      attached_take_profit_price: String(params.takeProfitPrice),
+      attached_stop_loss_price: String(params.stopTriggerPrice)
+    }
+    const preview = await this.adapter.preview(previewParams)
+    return { intent: nextIntent, preview, repriced }
+  }
+
   async decideApproval(id: string, decision: 'approve' | 'deny', note?: string): Promise<{ ok: boolean; message: string }> {
     if (this.decidingApprovals.has(id)) return { ok: false, message: 'approval is already being processed' }
     this.decidingApprovals.add(id)
@@ -946,7 +999,7 @@ export class Bot {
       return { ok: true, message: 'denied' }
     }
     await this.reconcile()
-    const risk = this.risk.validate(a.intent, {
+    const riskContext = () => ({
       settings: this.settings,
       fees: this.fees,
       usdcAvailable: this.snapshot.usdc.available,
@@ -956,40 +1009,74 @@ export class Bot {
       products: this.snapshot.products,
       cooldownUntil: this.activeCooldownUntil() || undefined
     })
+    let intent = a.intent
+    let risk = this.risk.validate(intent, riskContext())
     if (risk.decision === 'forbidden') {
       const msg = risk.reasons.join('; ')
       this.db.updateApproval(id, { status: 'failed', error: msg, decidedAt: new Date().toISOString() })
-      this.logDecision(null, 'approval.failed', `Failed: ${a.intent.summary || a.intent.reason} — ${msg}`, { approvalId: id }, aScope)
+      this.logDecision(null, 'approval.failed', `Failed: ${intent.summary || intent.reason} — ${msg}`, { approvalId: id }, aScope)
       this.onChange()
       return { ok: false, message: msg }
     }
-    if (this.isDryRun() || a.intent.meta?.dryRun) {
+    if (this.isDryRun() || intent.meta?.dryRun) {
       this.db.updateApproval(id, {
         status: 'approved',
         decisionNote: note || 'dry-run: no action executed',
         decidedAt: new Date().toISOString(),
         error: null
       })
-      this.logDecision(null, 'approval.approved', `DRY-RUN approved (no action executed): ${a.intent.summary || a.intent.reason}`, { approvalId: id, intent: a.intent }, aScope)
+      this.logDecision(null, 'approval.approved', `DRY-RUN approved (no action executed): ${intent.summary || intent.reason}`, { approvalId: id, intent }, aScope)
       await this.reconcile()
       this.onChange()
       return { ok: true, message: 'Dry-run: approved — no order placed' }
     }
-    const res = await this.execution.execute(a.intent, {
+    let repriced = false
+    const originalSummary = intent.summary
+    if (!this.snapshot.paper && (intent.kind === 'entry.new' || intent.kind === 'position.add')) {
+      try {
+        const refreshed = await this.refreshEntryForExecution(intent)
+        intent = refreshed.intent
+        repriced = refreshed.repriced
+        this.db.updateApproval(id, { intent, preview: refreshed.preview })
+        if (repriced) {
+          // Re-validate the re-priced intent (entry limit, stop/TP ordering, cash/size caps).
+          risk = this.risk.validate(intent, riskContext())
+          if (risk.decision === 'forbidden') {
+            const msg = risk.reasons.join('; ')
+            this.db.updateApproval(id, { status: 'failed', error: msg, decidedAt: new Date().toISOString() })
+            this.logDecision(null, 'approval.failed', `Failed: ${intent.summary || intent.reason} — ${msg}`, { approvalId: id, intent }, aScope)
+            this.onChange()
+            return { ok: false, message: msg }
+          }
+        }
+      } catch (e: any) {
+        const msg = `preview refresh failed: ${e?.message || String(e)}`
+        this.db.updateApproval(id, { status: 'failed', error: msg, decidedAt: new Date().toISOString() })
+        this.logDecision(null, 'approval.failed', `Failed: ${intent.summary || intent.reason} — ${msg}`, { approvalId: id, intent }, aScope)
+        this.onChange()
+        return { ok: false, message: msg }
+      }
+    }
+    const res = await this.execution.execute(intent, {
       fees: this.fees,
       paper: this.snapshot.paper,
-      bestBid: this.snapshot.positions.find((p) => p.product === a.intent.product)?.mark ?? undefined
+      bestBid: this.snapshot.positions.find((p) => p.product === intent.product)?.mark ?? undefined
     })
     if (!res.ok) {
       this.db.updateApproval(id, { status: 'failed', error: res.message, decidedAt: new Date().toISOString() })
-      this.logDecision(null, 'approval.failed', `Failed: ${a.intent.summary || a.intent.reason} — ${res.message}`, { approvalId: id }, aScope)
+      this.logDecision(null, 'approval.failed', `Failed: ${intent.summary || intent.reason} — ${res.message}`, { approvalId: id, intent }, aScope)
       this.onChange()
       return { ok: false, message: res.message }
     }
-    this.db.updateApproval(id, { status: 'approved', decisionNote: note || null, decidedAt: new Date().toISOString(), error: null })
-    this.logDecision(null, 'approval.approved', `Approved: ${a.intent.summary || a.intent.reason} — ${res.message}`, { approvalId: id, intent: a.intent }, aScope)
-    this.noteExitForCooldown(a.intent, res.pnl)
-    if (a.intent.kind === 'exit.toUsdc' && this.dayState) {
+    const decisionNote =
+      note ||
+      (repriced && originalSummary
+        ? `refresh preview: re-priced from "${originalSummary}" to "${intent.summary}"`
+        : null)
+    this.db.updateApproval(id, { status: 'approved', decisionNote, decidedAt: new Date().toISOString(), error: null })
+    this.logDecision(null, 'approval.approved', `Approved: ${intent.summary || intent.reason} — ${res.message}`, { approvalId: id, intent }, aScope)
+    this.noteExitForCooldown(intent, res.pnl)
+    if (intent.kind === 'exit.toUsdc' && this.dayState) {
       const bs = this.db.kvGet<any>('bot_state') || {}
       bs.breakerDate = this.dayState.date
       this.db.kvSet('bot_state', bs)

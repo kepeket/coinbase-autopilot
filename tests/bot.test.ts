@@ -679,6 +679,59 @@ describe('history backfill', () => {
     db.close()
   })
 
+  it('refreshes limit price and preview before executing an approved entry', async () => {
+    const { db, adapter, bot } = makeBot()
+    adapter.accounts = [{ currency: 'USDC', available_balance: { value: '1000' }, hold: { value: '0' } }]
+    bot.updateSettings({ mode: 'live' })
+    const previews: any[] = []
+    const creates: any[] = []
+    let lastCreate: any = null
+    ;(adapter as any).preview = async (p: any) => {
+      previews.push(p)
+      return { order_total: '1', limit_price: p.limit_price }
+    }
+    ;(adapter as any).create = async (p: any) => {
+      lastCreate = p
+      creates.push(p)
+      return { order_id: 'entry-1' }
+    }
+    ;(adapter as any).order = async (id: string) => ({
+      order_id: id,
+      product_id: 'TEST-USDC',
+      side: 'BUY',
+      order_type: 'LIMIT',
+      status: 'OPEN',
+      order_configuration: {
+        limit_limit_gtc: { base_size: String(lastCreate.base_size), limit_price: String(lastCreate.limit_price), post_only: true }
+      }
+    })
+    await bot.reconcile()
+    await bot.runCycle()
+    const pending = bot.getState().approvals.find((x) => x.status === 'pending')!
+    const origLimit = Number(pending.intent.params.limitPrice)
+    // Price falls so a post-only BUY at the original limit would cross the ask.
+    adapter.bid = Number((origLimit * 0.98).toFixed(4))
+    adapter.ask = Number((adapter.bid * 1.0009).toFixed(5))
+    bot.invalidateQuotes()
+    previews.length = 0
+    creates.length = 0
+    const res = await bot.decideApproval(pending.id, 'approve')
+    expect(res.ok).toBe(true)
+    expect(previews).toHaveLength(1)
+    expect(creates).toHaveLength(1)
+    const newLimit = Number(creates[0].limit_price)
+    expect(newLimit).toBeLessThan(origLimit)
+    expect(newLimit).toBeLessThan(adapter.ask)
+    expect(Number(previews[0].limit_price)).toBe(newLimit)
+    expect(creates[0].post_only).toBe(true)
+    const updated = db.getApproval(pending.id)!
+    expect(updated.status).toBe('approved')
+    expect(Number(updated.intent.params.limitPrice)).toBe(newLimit)
+    expect(updated.preview!.limit_price).toBe(String(newLimit))
+    expect(updated.decisionNote).toContain('refresh preview')
+    db.close()
+  }, 30000)
+
   it('clears a transient monitor error once reconcile recovers', async () => {
     const { db, adapter, bot } = makeBot()
     bot.updateSettings({ mode: 'dryrun' })

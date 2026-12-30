@@ -425,6 +425,8 @@ export class Db {
       error?: string | null
       classifier?: ApprovalView['classifier']
       decidedAt?: string | null
+      intent?: Intent
+      preview?: Record<string, any> | null
     }
   ): void {
     const sets: string[] = []
@@ -434,6 +436,8 @@ export class Db {
     if (patch.error !== undefined) { sets.push('error = ?'); vals.push(patch.error) }
     if (patch.classifier !== undefined) { sets.push('classifier = ?'); vals.push(patch.classifier ? j(patch.classifier) : null) }
     if (patch.decidedAt !== undefined) { sets.push('decided_at = ?'); vals.push(patch.decidedAt) }
+    if (patch.intent !== undefined) { sets.push('intent = ?'); vals.push(j(patch.intent)) }
+    if (patch.preview !== undefined) { sets.push('preview = ?'); vals.push(patch.preview ? j(patch.preview) : null) }
     if (!sets.length) return
     vals.push(id)
     this.db.prepare(`UPDATE approvals SET ${sets.join(', ')} WHERE id = ?`).run(...vals)
