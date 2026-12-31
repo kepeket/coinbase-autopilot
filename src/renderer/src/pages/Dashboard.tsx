@@ -322,9 +322,7 @@ export default function Dashboard({ state, refresh }: { state: DashboardState; r
                             ? 'border-amber-300/50 bg-amber-400/20 text-amber-200 shadow-[0_0_10px_rgba(251,191,36,0.12)]'
                             : tone === 'green'
                               ? 'border-emerald-400/40 bg-emerald-400/20 text-emerald-200'
-                              : tone === 'red'
-                                ? 'border-rose-400/25 bg-rose-500/10 text-rose-300/80'
-                                : 'border-slate-400/20 bg-slate-500/10 text-slate-300/80')
+                              : 'border-rose-400/25 bg-rose-500/10 text-rose-300/80')
                       }
                     >
                       {d.date.slice(8)}
@@ -334,16 +332,13 @@ export default function Dashboard({ state, refresh }: { state: DashboardState; r
               </div>
               <div className="flex flex-wrap items-center gap-3 px-0.5 text-[10px] text-slate-500">
                 <span className="flex items-center gap-1">
-                  <span className="h-2 w-2 rounded-sm bg-amber-300/80" /> ≥ target
+                  <span className="h-2 w-2 rounded-sm bg-amber-300/80" /> above target +0.5pp
                 </span>
                 <span className="flex items-center gap-1">
-                  <span className="h-2 w-2 rounded-sm bg-emerald-400/80" /> ≥ +0.5% of target
+                  <span className="h-2 w-2 rounded-sm bg-emerald-400/80" /> within ±0.5pp of target
                 </span>
                 <span className="flex items-center gap-1">
-                  <span className="h-2 w-2 rounded-sm bg-slate-400/50" /> within ±0.5%
-                </span>
-                <span className="flex items-center gap-1">
-                  <span className="h-2 w-2 rounded-sm bg-rose-400/70" /> &lt; −0.5% of target
+                  <span className="h-2 w-2 rounded-sm bg-rose-400/70" /> below target −0.5pp / −0.5%
                 </span>
                 <span className="flex items-center gap-1">
                   <span className="day-pending-swatch h-2 w-2 rounded-sm" /> in progress
@@ -368,9 +363,7 @@ export default function Dashboard({ state, refresh }: { state: DashboardState; r
                             ? 'text-amber-300'
                             : tone === 'green'
                               ? 'text-emerald-400'
-                              : tone === 'red'
-                                ? 'text-rose-400'
-                                : 'text-slate-400')
+                              : 'text-rose-400')
                         }
                       >
                         {fmtUsd(d.pnlNet)} · {fmtPct(d.pnlPct)}

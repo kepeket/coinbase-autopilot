@@ -10,25 +10,31 @@ export function dayDisplayStatus(date: string, status: GoalStatus, todayUtc: str
   return date === todayUtc && status === 'missed' ? 'pending' : status
 }
 
-export type DayResultTone = 'gold' | 'green' | 'red' | 'neutral'
+export type DayResultTone = 'gold' | 'green' | 'red'
 
 /**
- * Color tone for a daily-result tile:
- *  - gold when the day's net P&L reaches/exceeds the day's target
- *  - green when net P&L is at least +0.5% of the target (but below target)
- *  - red when net P&L is below −0.5% of the target
- *  - neutral inside the ±0.5%-of-target noise band
+ * Color tone for a completed daily-result tile, relative to the day's target % return:
+ *  - gold when the day's PnL % is more than +0.5 percentage points above target
+ *  - green when it is within ±0.5 pp of the target (and not below −0.5% return)
+ *  - red otherwise (below target − 0.5 pp, or below −0.5% return)
  */
-export function dayResultTone(day: { pnlNet: number; goalUsdc: number }): DayResultTone {
-  const pnl = Number(day.pnlNet) || 0
-  const target = Math.max(0, Number(day.goalUsdc) || 0)
-  if (target > 0) {
-    if (pnl >= target) return 'gold'
-    if (pnl >= target * 0.005) return 'green'
-    if (pnl < -target * 0.005) return 'red'
-    return 'neutral'
-  }
-  return pnl > 0 ? 'green' : pnl < 0 ? 'red' : 'neutral'
+export function dayResultTone(day: {
+  pnlPct: number
+  goalType?: string
+  goalValue?: number
+  goalUsdc?: number
+  startEquity?: number
+}): DayResultTone {
+  const pct = Number(day.pnlPct) || 0
+  const targetPct =
+    day.goalType === 'amount'
+      ? Number(day.startEquity) > 0
+        ? ((Number(day.goalUsdc) || 0) / Number(day.startEquity)) * 100
+        : 0
+      : Number(day.goalValue) || 0
+  if (pct > targetPct + 0.5) return 'gold'
+  if (pct >= targetPct - 0.5 && pct >= -0.5) return 'green'
+  return 'red'
 }
 
 /** True once the armed overdrive floor is breached and protective liquidation should run now. */

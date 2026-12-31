@@ -3,6 +3,11 @@
 All notable changes to **Autopilot — Coinbase Trader** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses semantic versioning.
 
+## [0.9.18] — 2026-12-31
+
+### Changed
+- **Daily results coloring (final rule):** today stays the dashed blue striped in-progress tile. Completed days: **gold** when PnL % > target + 0.5pp, **green** when within ±0.5pp of target (and ≥ −0.5% return), **red** when below target − 0.5pp or below −0.5% return. (With a 6% daily goal: green 5.5%–6.5%, gold > 6.5%, red < 5.5%.)
+
 ## [0.9.17] — 2026-12-31
 
 ### Fixed

@@ -52,16 +52,18 @@ describe('post-only crossing detection', () => {
 })
 
 describe('daily result tone', () => {
-  const target = 10
-  it('gold at/above target, green above +0.5% of target, neutral inside ±0.5%, red below -0.5%', () => {
-    expect(dayResultTone({ pnlNet: 10, goalUsdc: target })).toBe('gold')
-    expect(dayResultTone({ pnlNet: 25, goalUsdc: target })).toBe('gold')
-    expect(dayResultTone({ pnlNet: 9.99, goalUsdc: target })).toBe('green')
-    expect(dayResultTone({ pnlNet: 0.06, goalUsdc: target })).toBe('green')
-    expect(dayResultTone({ pnlNet: 0.04, goalUsdc: target })).toBe('neutral')
-    expect(dayResultTone({ pnlNet: -0.04, goalUsdc: target })).toBe('neutral')
-    expect(dayResultTone({ pnlNet: -0.06, goalUsdc: target })).toBe('red')
-    expect(dayResultTone({ pnlNet: -5, goalUsdc: target })).toBe('red')
+  const base = { goalType: 'pct', goalValue: 6 }
+  it('gold above target +0.5pp, green within ±0.5pp, red below', () => {
+    expect(dayResultTone({ ...base, pnlPct: 13.47 })).toBe('gold')
+    expect(dayResultTone({ ...base, pnlPct: 4.94 })).toBe('red')
+    expect(dayResultTone({ ...base, pnlPct: 1.21 })).toBe('red')
+    expect(dayResultTone({ ...base, pnlPct: -2.01 })).toBe('red')
+    expect(dayResultTone({ ...base, pnlPct: 6.5 })).toBe('green')
+    expect(dayResultTone({ ...base, pnlPct: 6.51 })).toBe('gold')
+    expect(dayResultTone({ ...base, pnlPct: 5.5 })).toBe('green')
+    expect(dayResultTone({ ...base, pnlPct: 5.49 })).toBe('red')
+    expect(dayResultTone({ goalType: 'amount', goalValue: 10, goalUsdc: 10, startEquity: 200, pnlPct: 5.2 })).toBe('green')
+    expect(dayResultTone({ goalType: 'pct', goalValue: 0, pnlPct: -0.6 })).toBe('red')
   })
 })
 
