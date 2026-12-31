@@ -175,10 +175,10 @@ describe('indicators', () => {
 
 describe('policy matrix & guardrails', () => {
   const settings = createDefaultSettings()
-  it('defaults: entries need approval, ratchets auto, widening forbidden', () => {
+  it('defaults: entries need approval, ratchets auto, widen-stop action removed', () => {
     expect(settings.policy.matrix['entry.new']).toBe('approval')
     expect(settings.policy.matrix['stop.ratchet']).toBe('auto')
-    expect(settings.policy.matrix['stop.widen']).toBe('forbidden')
+    expect(settings.policy.matrix).not.toHaveProperty('stop.widen')
   })
   it('ratchet guardrails: only up, below mark, min step', () => {
     const ok = evaluatePolicy(settings, { kind: 'stop.ratchet', product: 'X-USDC', params: { stopPrice: 1.05 }, reason: '' }, { currentStop: 1.0, newStop: 1.05, mark: 1.1, minStep: 0.02 })
@@ -229,9 +229,13 @@ describe('policy matrix & guardrails', () => {
     const r = evaluatePolicy(settings, { kind: 'tp.set', product: 'X-USDC', params: { price: 1.0 }, reason: '' }, { currentTp: 1.1, newTp: 1.0 })
     expect(r.mode).toBe('approval')
   })
-  it('widen stop is never auto', () => {
-    const r = evaluatePolicy(settings, { kind: 'stop.widen', product: 'X-USDC', params: {}, reason: '' })
-    expect(r.mode).not.toBe('auto')
+  it('removed/unknown actions are forbidden', () => {
+    const r = evaluatePolicy(settings, { kind: 'stop.widen' as any, product: 'X-USDC', params: {}, reason: '' })
+    expect(r.mode).toBe('forbidden')
+  })
+  it('mergeSettings drops legacy stop.widen entries from saved matrices', () => {
+    const merged = mergeSettings({ policy: { ...settings.policy, matrix: { ...settings.policy.matrix, 'stop.widen': 'approval' } as any } })
+    expect(merged.policy.matrix).not.toHaveProperty('stop.widen')
   })
 })
 

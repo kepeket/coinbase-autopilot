@@ -56,11 +56,6 @@ export function evaluatePolicy(
       guard(tp > stop, 'protective take-profit must be above stop')
       break
     }
-    case 'stop.widen': {
-      mode = matrix['stop.widen'] === 'auto' ? 'approval' : matrix['stop.widen']
-      reasons.push('widening a stop always needs explicit approval')
-      break
-    }
     case 'tp.set': {
       const cur = ctx.currentTp ?? null
       const next = ctx.newTp ?? Number(intent.params.price)

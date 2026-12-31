@@ -3,6 +3,11 @@
 All notable changes to **Autopilot — Coinbase Trader** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses semantic versioning.
 
+## [0.9.21] — 2026-12-31
+
+### Removed
+- Removed the dormant `stop.widen` policy action (label, default matrix entry, policy evaluation case and settings UI row). Stored settings matrices drop the legacy key when merged. Unknown action kinds remain forbidden.
+
 ## [0.9.20] — 2026-12-31
 
 ### Changed

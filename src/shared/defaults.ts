@@ -7,7 +7,6 @@ export const DEFAULT_POLICY_MATRIX: Record<ActionKind, PolicyMode> = {
   'tp.set': 'auto',
   'stop.ratchet': 'auto',
   'protect.position': 'auto',
-  'stop.widen': 'forbidden',
   'exit.market': 'approval',
   'exit.toUsdc': 'auto',
   'policy.change': 'approval',
@@ -81,7 +80,15 @@ export function mergeSettings(saved: Partial<Settings> | null | undefined): Sett
     universe: { ...d.universe, ...(saved.universe || {}) },
     llm: { ...d.llm, ...(saved.llm || {}) },
     policy: {
-      matrix: { ...d.policy.matrix, ...(saved.policy?.matrix || {}) },
+      matrix: (() => {
+        const m = { ...d.policy.matrix }
+        const savedMatrix = saved.policy?.matrix as Record<string, PolicyMode> | undefined
+        for (const k of ACTION_KINDS) {
+          const mode = savedMatrix?.[k]
+          if (mode === 'auto' || mode === 'approval' || mode === 'forbidden') m[k] = mode
+        }
+        return m
+      })(),
       caps: { ...d.policy.caps, ...(saved.policy?.caps || {}) },
       overdrive: { ...d.policy.overdrive, ...(saved.policy?.overdrive || {}) }
     }
