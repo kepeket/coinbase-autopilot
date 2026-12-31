@@ -3,6 +3,11 @@
 All notable changes to **Autopilot — Coinbase Trader** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses semantic versioning.
 
+## [0.9.17] — 2026-12-31
+
+### Fixed
+- **In-progress daily tile:** today's open day keeps its dashed blue striped "in progress" tile style (and legend swatch) instead of taking the result tone; completed days use the gold ≥ target / green ≥ +0.5% of target / neutral ±0.5% / red < −0.5% coloring.
+
 ## [0.9.16] — 2026-12-31
 
 ### Changed

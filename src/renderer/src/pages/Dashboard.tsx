@@ -316,14 +316,15 @@ export default function Dashboard({ state, refresh }: { state: DashboardState; r
                       title={`${d.date}: ${fmtUsd(d.pnlNet)} (${fmtPct(d.pnlPct)}) — ${ds === 'pending' ? 'in progress' : ds}`}
                       className={
                         'flex h-8 w-8 items-center justify-center rounded-lg border text-[10px] font-semibold ' +
-                        (tone === 'gold'
-                          ? 'border-amber-300/50 bg-amber-400/20 text-amber-200 shadow-[0_0_10px_rgba(251,191,36,0.12)]'
-                          : tone === 'green'
-                            ? 'border-emerald-400/40 bg-emerald-400/20 text-emerald-200'
-                            : tone === 'red'
-                              ? 'border-rose-400/25 bg-rose-500/10 text-rose-300/80'
-                              : 'border-slate-400/20 bg-slate-500/10 text-slate-300/80') +
-                        (ds === 'pending' ? ' ring-1 ring-sky-400/40' : '')
+                        (ds === 'pending'
+                          ? 'day-pending'
+                          : tone === 'gold'
+                            ? 'border-amber-300/50 bg-amber-400/20 text-amber-200 shadow-[0_0_10px_rgba(251,191,36,0.12)]'
+                            : tone === 'green'
+                              ? 'border-emerald-400/40 bg-emerald-400/20 text-emerald-200'
+                              : tone === 'red'
+                                ? 'border-rose-400/25 bg-rose-500/10 text-rose-300/80'
+                                : 'border-slate-400/20 bg-slate-500/10 text-slate-300/80')
                       }
                     >
                       {d.date.slice(8)}
@@ -345,7 +346,7 @@ export default function Dashboard({ state, refresh }: { state: DashboardState; r
                   <span className="h-2 w-2 rounded-sm bg-rose-400/70" /> &lt; −0.5% of target
                 </span>
                 <span className="flex items-center gap-1">
-                  <span className="h-2 w-2 rounded-sm border border-sky-400/50" /> in progress
+                  <span className="day-pending-swatch h-2 w-2 rounded-sm" /> in progress
                 </span>
               </div>
               <div className="max-h-28 space-y-1 overflow-y-auto pr-1 text-[11px]">
