@@ -120,91 +120,130 @@ export class ExecutionService {
     return { ok: true, message: `Protective bracket TP ${tp} / SL ${stop} OPEN (${res.order_id})`, orderId: res.order_id }
   }
 
-  private async execRatchet(intent: Intent): Promise<ExecResult> {
-    const product = intent.product!
-    const open = (await this.adapter.openOrders()).map(normalizeOrder)
-    const sellOrders = open.filter((o) => o.productId === product && o.side === 'SELL')
-    // Prefer the active attached bracket (TP+SL in one order); otherwise a standalone stop_limit.
-    const cur = sellOrders.find((o) => o.type === 'TAKE_PROFIT_STOP_LOSS') || sellOrders.find((o) => o.type === 'STOP_LIMIT' || o.stopPrice != null) || null
-    if (!cur) return { ok: false, message: 'no open stop order found to replace' }
-    const isBracket = cur.type === 'TAKE_PROFIT_STOP_LOSS'
-    const after = await this.cancelVerified(cur.orderId)
-    if (isFilled(after.status)) return { ok: false, message: 'stop filled during move — position exited' }
-    if (!isCanceled(after.status)) {
-      return { ok: false, message: `cancel of ${cur.orderId} not confirmed (status ${after.status}); no replacement created` }
-    }
-    let params: Record<string, any>
-    if (isBracket) {
-      // Cancelling the bracket also removes the take-profit, so recreate a bracket with the same TP
-      // and the higher stop trigger.
-      if (cur.limitPrice == null) return { ok: false, message: 'bracket order has no take-profit price to preserve' }
-      params = {
-        product_id: product,
+  /** Rebuild params to restore a cancelled protective order after a failed replacement. */
+  private restoreParams(o: OrderView): Record<string, any> | null {
+    if (!(o.baseSize > 0)) return null
+    if (o.type === 'TAKE_PROFIT_STOP_LOSS') {
+      if (o.limitPrice == null || o.stopPrice == null) return null
+      return {
+        product_id: o.productId,
         side: 'SELL',
         type: 'bracket',
-        base_size: String(intent.params.baseSize),
-        limit_price: String(cur.limitPrice),
-        stop_price: String(intent.params.stopPrice),
+        base_size: String(o.baseSize),
+        limit_price: String(o.limitPrice),
+        stop_price: String(o.stopPrice),
         client_order_id: randomUUID()
       }
-    } else {
-      params = {
-        product_id: product,
+    }
+    if (o.stopPrice != null && o.limitPrice != null) {
+      return {
+        product_id: o.productId,
         side: 'SELL',
         type: 'stop_limit',
-        base_size: String(intent.params.baseSize),
-        limit_price: String(intent.params.limitPrice),
-        stop_price: String(intent.params.stopPrice),
+        base_size: String(o.baseSize),
+        limit_price: String(o.limitPrice),
+        stop_price: String(o.stopPrice),
         stop_direction: 'down',
         client_order_id: randomUUID()
       }
     }
+    return null
+  }
+
+  /** Best-effort restore of earlier protective orders after a replacement failure. */
+  private async restoreOrders(orders: OrderView[]): Promise<string> {
+    let restored = 0
+    for (const o of orders) {
+      const params = this.restoreParams(o)
+      if (!params) continue
+      try {
+        const res = await this.adapter.create(params)
+        if (res?.order_id) {
+          const ro = await this.lookupOrder(res.order_id)
+          if (ro) this.db.saveOrder(ro)
+          restored++
+        }
+      } catch {
+        /* keep trying the rest */
+      }
+    }
+    return restored === orders.length
+      ? `previous protection restored (${restored} order${restored === 1 ? '' : 's'})`
+      : `previous protection could NOT be fully restored (${restored}/${orders.length})`
+  }
+
+  private async execRatchet(intent: Intent): Promise<ExecResult> {
+    const product = intent.product!
+    const open = (await this.adapter.openOrders()).map(normalizeOrder)
+    const sells = open.filter((o) => o.productId === product && o.side === 'SELL')
+    const brackets = sells.filter((o) => o.type === 'TAKE_PROFIT_STOP_LOSS')
+    // Winner extensions can leave multiple attached brackets; consolidate all of them into one
+    // bracket sized for the full position. Otherwise handle a standalone stop_limit.
+    const curList = brackets.length
+      ? brackets
+      : sells.filter((o) => o.type === 'STOP_LIMIT' || o.stopPrice != null)
+    if (!curList.length) return { ok: false, message: 'no open stop order found to replace' }
+    const isBracket = brackets.length > 0
+    let preservedTp: number | null = null
+    if (isBracket) {
+      const tps = brackets.map((o) => o.limitPrice).filter((v): v is number => v != null && Number.isFinite(v) && v > 0)
+      if (!tps.length) return { ok: false, message: 'bracket order has no take-profit price to preserve' }
+      preservedTp = Math.max(...tps)
+    }
+    const fallbackSize = curList.reduce((s, o) => s + (o.baseSize > 0 ? o.baseSize : 0), 0)
+    const reqSize = Number(intent.params.baseSize)
+    const baseSize = reqSize > 0 ? reqSize : fallbackSize
+    if (!(baseSize > 0)) return { ok: false, message: 'no size to protect' }
+    const cancelled: OrderView[] = []
+    for (const cur of curList) {
+      const after = await this.cancelVerified(cur.orderId)
+      if (isFilled(after.status)) return { ok: false, message: 'stop filled during move — position exited', orderId: cur.orderId }
+      if (!isCanceled(after.status)) {
+        const restoreMsg = cancelled.length ? await this.restoreOrders(cancelled) : 'no orders cancelled'
+        return {
+          ok: false,
+          message: `cancel of ${cur.orderId} not confirmed (status ${after.status}); no replacement created — ${restoreMsg}`
+        }
+      }
+      cancelled.push(cur)
+    }
+    const params: Record<string, any> = isBracket
+      ? {
+          product_id: product,
+          side: 'SELL',
+          type: 'bracket',
+          base_size: String(baseSize),
+          limit_price: String(preservedTp),
+          stop_price: String(intent.params.stopPrice),
+          client_order_id: randomUUID()
+        }
+      : {
+          product_id: product,
+          side: 'SELL',
+          type: 'stop_limit',
+          base_size: String(baseSize),
+          limit_price: String(intent.params.limitPrice),
+          stop_price: String(intent.params.stopPrice),
+          stop_direction: 'down',
+          client_order_id: randomUUID()
+        }
     let res: any
     try {
       res = await this.adapter.create(params)
     } catch (e: any) {
-      // Never leave the position unprotected after cancelling its old exit orders: try to restore them.
-      let restoreMsg = 'previous protection could NOT be restored'
-      try {
-        const restore: Record<string, any> = isBracket
-          ? {
-              product_id: product,
-              side: 'SELL',
-              type: 'bracket',
-              base_size: String(cur.baseSize || intent.params.baseSize),
-              limit_price: String(cur.limitPrice),
-              stop_price: String(cur.stopPrice),
-              client_order_id: randomUUID()
-            }
-          : {
-              product_id: product,
-              side: 'SELL',
-              type: 'stop_limit',
-              base_size: String(cur.baseSize || intent.params.baseSize),
-              limit_price: String(cur.limitPrice),
-              stop_price: String(cur.stopPrice),
-              stop_direction: 'down',
-              client_order_id: randomUUID()
-            }
-        if (cur.baseSize > 0 && cur.limitPrice != null && cur.stopPrice != null) {
-          const restored = await this.adapter.create(restore)
-          if (restored?.order_id) {
-            this.db.saveOrder(normalizeOrder(await this.adapter.order(restored.order_id)))
-            restoreMsg = `previous protection restored (${restored.order_id})`
-          }
-        }
-      } catch {
-        /* keep restoreMsg */
-      }
+      const restoreMsg = await this.restoreOrders(cancelled)
       throw new Error(`${e?.message || String(e)} — ${restoreMsg}`)
     }
-    if (!res?.order_id) throw new Error(`replacement create returned no order_id: ${JSON.stringify(res).slice(0, 200)}`)
+    if (!res?.order_id) {
+      const restoreMsg = await this.restoreOrders(cancelled)
+      throw new Error(`replacement create returned no order_id: ${JSON.stringify(res).slice(0, 200)} — ${restoreMsg}`)
+    }
     const o = await this.lookupOrder(res.order_id)
     if (!o) return { ok: true, message: `Stop raised to ${intent.params.stopPrice} (order ${res.order_id}; confirmation pending)`, orderId: res.order_id }
     this.db.saveOrder(o)
     if (o.status.toUpperCase() !== 'OPEN') return { ok: false, message: `replacement ${res.order_id} is ${o.status} (expected OPEN)`, orderId: res.order_id }
     const note = isBracket
-      ? `Stop raised to ${intent.params.stopPrice} (take-profit kept at ${cur.limitPrice}), order ${res.order_id}`
+      ? `Stop raised to ${intent.params.stopPrice} (take-profit kept at ${preservedTp}), order ${res.order_id}`
       : `Stop raised to ${intent.params.stopPrice} (limit ${intent.params.limitPrice}), order ${res.order_id}`
     return { ok: true, message: note, orderId: res.order_id }
   }
@@ -215,33 +254,65 @@ export class ExecutionService {
     if (!(newTp > 0)) return { ok: false, message: 'invalid take-profit price' }
     const open = (await this.adapter.openOrders()).map(normalizeOrder)
     const sells = open.filter((o) => o.productId === product && o.side === 'SELL')
-    const bracket = sells.find((o) => o.type === 'TAKE_PROFIT_STOP_LOSS') || null
-    if (bracket) {
-      if (bracket.stopPrice == null) return { ok: false, message: 'bracket order has no stop price to preserve' }
-      if (bracket.limitPrice != null && newTp <= bracket.limitPrice + 1e-12) {
-        return { ok: false, message: `take-profit already at ${bracket.limitPrice}` }
+    const brackets = sells.filter((o) => o.type === 'TAKE_PROFIT_STOP_LOSS')
+    if (brackets.length) {
+      const currentTps = brackets
+        .map((o) => o.limitPrice)
+        .filter((v): v is number => v != null && Number.isFinite(v) && v > 0)
+      const maxTp = currentTps.length ? Math.max(...currentTps) : null
+      if (maxTp != null && newTp <= maxTp + 1e-12) {
+        return { ok: false, message: `take-profit already at ${maxTp}` }
       }
-      const after = await this.cancelVerified(bracket.orderId)
-      if (isFilled(after.status)) return { ok: false, message: 'position exited while moving take-profit' }
-      if (!isCanceled(after.status)) {
-        return { ok: false, message: `cancel of ${bracket.orderId} not confirmed (status ${after.status}); no replacement created` }
+      const stops = brackets
+        .map((o) => o.stopPrice)
+        .filter((v): v is number => v != null && Number.isFinite(v) && v > 0)
+      const explicitStop = Number(intent.params.stopPrice)
+      const preservedStop = stops.length ? Math.max(...stops) : explicitStop > 0 ? explicitStop : null
+      if (!(preservedStop != null && preservedStop > 0)) {
+        return { ok: false, message: 'bracket order has no stop price to preserve' }
+      }
+      const fallbackSize = brackets.reduce((s, o) => s + (o.baseSize > 0 ? o.baseSize : 0), 0)
+      const reqSize = Number(intent.params.baseSize)
+      const baseSize = reqSize > 0 ? reqSize : fallbackSize
+      if (!(baseSize > 0)) return { ok: false, message: 'no size to protect' }
+      const cancelled: OrderView[] = []
+      for (const bracket of brackets) {
+        const after = await this.cancelVerified(bracket.orderId)
+        if (isFilled(after.status)) return { ok: false, message: 'position exited while moving take-profit', orderId: bracket.orderId }
+        if (!isCanceled(after.status)) {
+          const restoreMsg = cancelled.length ? await this.restoreOrders(cancelled) : 'no orders cancelled'
+          return {
+            ok: false,
+            message: `cancel of ${bracket.orderId} not confirmed (status ${after.status}); no replacement created — ${restoreMsg}`
+          }
+        }
+        cancelled.push(bracket)
       }
       const params: Record<string, any> = {
         product_id: product,
         side: 'SELL',
         type: 'bracket',
-        base_size: String(bracket.baseSize),
+        base_size: String(baseSize),
         limit_price: String(newTp),
-        stop_price: String(bracket.stopPrice),
+        stop_price: String(preservedStop),
         client_order_id: randomUUID()
       }
-      const res = await this.adapter.create(params)
-      if (!res?.order_id) throw new Error(`replacement create returned no order_id: ${JSON.stringify(res).slice(0, 200)}`)
+      let res: any
+      try {
+        res = await this.adapter.create(params)
+      } catch (e: any) {
+        const restoreMsg = await this.restoreOrders(cancelled)
+        throw new Error(`${e?.message || String(e)} — ${restoreMsg}`)
+      }
+      if (!res?.order_id) {
+        const restoreMsg = await this.restoreOrders(cancelled)
+        throw new Error(`replacement create returned no order_id: ${JSON.stringify(res).slice(0, 200)} — ${restoreMsg}`)
+      }
       const o = await this.lookupOrder(res.order_id)
       if (!o) return { ok: true, message: `Take-profit raised to ${newTp} (order ${res.order_id}; confirmation pending)`, orderId: res.order_id }
       this.db.saveOrder(o)
       if (o.status.toUpperCase() !== 'OPEN') return { ok: false, message: `replacement ${res.order_id} is ${o.status} (expected OPEN)`, orderId: res.order_id }
-      return { ok: true, message: `Take-profit raised to ${newTp} (stop kept at ${bracket.stopPrice}), order ${res.order_id}`, orderId: res.order_id }
+      return { ok: true, message: `Take-profit raised to ${newTp} (stop kept at ${preservedStop}), order ${res.order_id}`, orderId: res.order_id }
     }
     // Legacy separate TP limit order (no attached bracket): move just the limit, keep the stop.
     const tpOrder = sells.find((o) => o.type === 'LIMIT') || null

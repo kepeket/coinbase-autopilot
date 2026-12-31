@@ -67,7 +67,30 @@ export class RiskService {
         const orderUsdc = baseSize * limitPrice
         if (orderUsdc < Number(prod.quote_min_size || 1)) return forbid('below minimum notional')
         if (orderUsdc > ctx.usdcAvailable + 1e-6) return forbid('insufficient available USDC')
-        if (intent.kind === 'entry.new' && intent.meta?.sleeve === 'highVol') {
+        const holding = ctx.positions.find((p) => p.product === product && p.qty > 0)
+        const maxPositionUsdc = caps.maxPositionPct > 0 ? (ctx.equity * caps.maxPositionPct) / 100 : 0
+        if (maxPositionUsdc > 0) {
+          if (intent.kind === 'entry.new' && orderUsdc > maxPositionUsdc + 1e-6) {
+            return forbid(
+              `order ${orderUsdc.toFixed(2)} USDC exceeds ${caps.maxPositionPct}% of equity per position (${maxPositionUsdc.toFixed(2)} USDC)`
+            )
+          }
+          if (intent.kind === 'position.add' && holding) {
+            const currentValue =
+              Number.isFinite(holding.marketValue) && holding.marketValue > 0
+                ? holding.marketValue
+                : holding.qty * (holding.mark ?? limitPrice)
+            if (currentValue + orderUsdc > maxPositionUsdc + 1e-6) {
+              return forbid(
+                `resulting position ${(currentValue + orderUsdc).toFixed(2)} USDC exceeds ${caps.maxPositionPct}% of equity per position (${maxPositionUsdc.toFixed(2)} USDC)`
+              )
+            }
+          }
+        }
+        if (
+          (intent.kind === 'entry.new' || intent.kind === 'position.add') &&
+          intent.meta?.sleeve === 'highVol'
+        ) {
           const sleeveRisk = summarizeSleeveRisk(ctx.positions, ctx.products, {
             exitFeeRate: fees.taker,
             limitGapPct: caps.limitGapPct
@@ -86,7 +109,6 @@ export class RiskService {
             )
           }
         }
-        const holding = ctx.positions.find((p) => p.product === product && p.qty > 0)
         const realHolding = holding && !isDustPosition(holding, prod)
         if (intent.kind === 'entry.new') {
           // Dust is untradable on its own — allow a fresh entry that merges with it.

@@ -2,6 +2,7 @@ import { affordableQty, targetPriceForNet } from '../../shared/fees'
 import { STABLECOINS } from '../../shared/defaults'
 import { ceilToIncrement, floorToIncrement } from '../../shared/money'
 import { entryRiskPerUnit, isDustPosition, summarizeSleeveRisk } from '../../shared/positions'
+import { isTrendRisingOverCycles, type MarkSample } from '../../shared/trend'
 import type { Candidate, DayState, FeeRates, Intent, OrderView, PositionView, ProductInfo, Settings } from '../../shared/types'
 
 export interface StrategyInput {
@@ -21,6 +22,8 @@ export interface StrategyInput {
   marketRiskOff?: boolean
   /** average absolute 30s mark move in % per product (from the monitor tick sampler) */
   swingPctByProduct?: Record<string, number>
+  /** recent mark samples per product (from the monitor tick sampler) for winner-extension trend checks */
+  markSamplesByProduct?: Record<string, MarkSample[]>
   /** fast monitor pass: only restore protection / ratchet stops / trail TPs, never open entries */
   positionsOnly?: boolean
   now: number
@@ -141,10 +144,11 @@ export class StrategyEngine {
       if (caps.tpTrailPct > 0 && p.tpPrice != null && p.tpPrice > 0) {
         const desiredTp = ceilToIncrement(p.mark * (1 + caps.tpTrailPct), priceInc)
         if (desiredTp > p.tpPrice && desiredTp > p.mark) {
+          const baseSize = Number((Math.floor(p.qty / Number(baseInc) + 1e-9) * Number(baseInc)).toFixed(10))
           intents.push({
             kind: 'tp.set',
             product: p.product,
-            params: { takeProfitPrice: desiredTp },
+            params: { takeProfitPrice: desiredTp, baseSize, stopPrice: p.stopPrice },
             reason: `Trail take-profit ${(caps.tpTrailPct * 100).toFixed(2)}% above mark`,
             summary: `Raise ${p.product} take-profit ${p.tpPrice} -> ${desiredTp}`,
             meta: { previousTp: p.tpPrice }
@@ -168,11 +172,9 @@ export class StrategyEngine {
       if (!(desiredStop > 0 && desiredStop >= p.stopPrice + minStep && desiredStop < p.mark)) continue
 
       const limit = floorToIncrement(desiredStop * (1 - caps.limitGapPct), priceInc)
-      const stopOrder = openOrders.find((o) => o.orderId === p.stopOrderId)
-      let baseSize = stopOrder?.baseSize && stopOrder.baseSize > 0 ? stopOrder.baseSize : 0
-      if (!(baseSize > 0)) {
-        baseSize = Number((Math.floor(p.qty / Number(baseInc) + 1e-9) * Number(baseInc)).toFixed(10))
-      }
+      // Always size the replacement stop for the FULL position: adding to a winner can leave
+      // multiple attached brackets, and consolidation must protect every unit.
+      const baseSize = Number((Math.floor(p.qty / Number(baseInc) + 1e-9) * Number(baseInc)).toFixed(10))
       if (!(baseSize > 0) || !(limit > 0)) continue
       const trailBits: string[] = []
       if (atrTrail != null) trailBits.push(`${caps.trailAtrMult}× ATR1h ${atrPct!.toFixed(2)}%`)
@@ -203,32 +205,42 @@ export class StrategyEngine {
     ).length
     const coolingDown =
       (!!input.cooldownUntil && input.now < input.cooldownUntil) || !!input.marketRiskOff || day.floorTriggered
+    const hvShare = Math.max(0, Number(caps.highVolSharePct) || 0)
+    const maxPositionValueUsdc = (input.equity * caps.maxPositionPct) / 100
+    // A new position gets one normal-equity slot: risky-equity bucket is carved out first, then
+    // remaining equity is split across the configured max open positions.
+    const maxSlots = Math.max(1, Math.floor(Number(caps.maxPositions) || 1))
+    const riskyEquity = (input.equity * hvShare) / 100
+    const newPositionCapUsdc = Math.max(0, input.equity - riskyEquity) / maxSlots
+    const hvExposure = positions
+      .filter((p) => p.qty > 0 && p.sleeve === 'highVol' && !isDustPosition(p, products.get(p.product)))
+      .reduce((s, p) => s + (p.mark != null ? p.qty * p.mark : 0), 0)
+    const hvRemaining = Math.max(0, riskyEquity - hvExposure)
+    const sleeveRisk = summarizeSleeveRisk(positions, products, {
+      exitFeeRate: fees.taker,
+      limitGapPct: caps.limitGapPct
+    })
+    // Risk-parity weight: the high-risk bucket may only carry as much stop-loss risk as the
+    // normal R:R positions currently carry together (scales with open normal positions).
+    const hvRiskRemaining = sleeveRisk.highVolRiskRemainingUsdc
+    const sizeFactor = overdrive ? settings.policy.overdrive.sizeFactor : 1
+    const capBudget = (raw: number) => {
+      let b = raw
+      if (caps.maxOrderUsdc > 0) b = Math.min(b, caps.maxOrderUsdc)
+      return b * sizeFactor
+    }
+    const openBuyProducts = new Set(openOrders.filter((o) => o.side === 'BUY' && o.status === 'OPEN').map((o) => o.productId))
+    let emittedEntry = false
     if (input.candidates.length && managedCount < caps.maxPositions && !coolingDown) {
       // Dust does not block re-entry in the same product: a fresh entry merges with it.
       const held = new Set(
         positions.filter((p) => p.qty > 0 && !isDustPosition(p, products.get(p.product))).map((p) => p.product)
       )
-      const openBuyProducts = new Set(openOrders.filter((o) => o.side === 'BUY' && o.status === 'OPEN').map((o) => o.productId))
-      const sizeFactor = overdrive ? settings.policy.overdrive.sizeFactor : 1
-      const capBudget = (raw: number) => {
-        let b = raw
-        if (caps.maxOrderUsdc > 0) b = Math.min(b, caps.maxOrderUsdc)
-        return b * sizeFactor
-      }
-      const stdBudget = capBudget(Math.min(input.usdcAvailable, (input.equity * caps.maxPositionPct) / 100))
-      const hvShare = Math.max(0, Number(caps.highVolSharePct) || 0)
-      const hvExposure = positions
-        .filter((p) => p.qty > 0 && p.sleeve === 'highVol' && !isDustPosition(p, products.get(p.product)))
-        .reduce((s, p) => s + (p.mark != null ? p.qty * p.mark : 0), 0)
-      const hvRemaining = Math.max(0, (input.equity * hvShare) / 100 - hvExposure)
-      const sleeveRisk = summarizeSleeveRisk(positions, products, {
-        exitFeeRate: fees.taker,
-        limitGapPct: caps.limitGapPct
-      })
-      // Risk-parity weight: the high-risk bucket may only carry as much stop-loss risk as the
-      // normal R:R positions currently carry together (scales with open normal positions).
-      const hvRiskRemaining = sleeveRisk.highVolRiskRemainingUsdc
-      const hvBudget = hvShare > 0 && hvRiskRemaining > 0 ? capBudget(Math.min(input.usdcAvailable, (input.equity * caps.maxPositionPct) / 100, hvRemaining)) : 0
+      const stdBudget = capBudget(Math.min(input.usdcAvailable, maxPositionValueUsdc, newPositionCapUsdc))
+      const hvBudget =
+        hvShare > 0 && hvRiskRemaining > 0
+          ? capBudget(Math.min(input.usdcAvailable, maxPositionValueUsdc, newPositionCapUsdc, hvRemaining))
+          : 0
       for (const c of input.candidates) {
         if (c.score < caps.minScore) break
         if (held.has(c.product) || openBuyProducts.has(c.product)) continue
@@ -284,6 +296,82 @@ export class StrategyEngine {
           reason: `${route === 'highVol' ? '[High-vol sleeve] ' : ''}Score ${c.score}: ${c.reasons.slice(0, 4).join('; ')}`,
           summary: `Buy ${size} ${c.product.split('-')[0]} @ ${entry} (TP ${takeProfit}, SL ${stop})`,
           meta: { candidate: c, score: c.score, ...(route === 'highVol' ? { sleeve: 'highVol' } : {}) }
+        })
+        emittedEntry = true
+        break
+      }
+    }
+
+    // 3b. Extend a winning position: if the position is in profit and its mark rose over the last
+    // cycles, add one slot-sized chunk while keeping the resulting position ≤ maxPositionPct of
+    // equity. At most one add per cycle, and only when no new entry was issued this cycle.
+    if (!emittedEntry && !coolingDown) {
+      const addCandidates = positions
+        .filter((p) => {
+          if (!(p.qty > 0) || p.mark == null || !(p.mark > 0)) return false
+          if (p.avgEntry == null || !(p.avgEntry > 0) || !(p.mark > p.avgEntry)) return false
+          if (p.stopPrice == null || p.stopPrice <= 0 || p.tpPrice == null || p.tpPrice <= 0) return false
+          if (STABLECOINS.has(p.product.split('-')[0])) return false
+          if (!products.has(p.product) || isDustPosition(p, products.get(p.product))) return false
+          if (openBuyProducts.has(p.product)) return false
+          if (input.pendingKeys.has(`position.add:${p.product}`)) return false
+          if (intents.some((i) => i.product === p.product)) return false
+          if (!isTrendRisingOverCycles(input.markSamplesByProduct?.[p.product], input.now, settings.cycleMinutes)) return false
+          return true
+        })
+        .sort((a, b) => (b.unrealizedPct ?? -Infinity) - (a.unrealizedPct ?? -Infinity) || a.product.localeCompare(b.product))
+      for (const p of addCandidates.slice(0, 1)) {
+        const prod = products.get(p.product)
+        if (!prod) continue
+        const priceInc = prod.price_increment || '0.000001'
+        const baseInc = prod.base_increment || '1'
+        const entry = floorToIncrement(p.mark!, priceInc)
+        const stop = p.stopPrice!
+        const tp = p.tpPrice!
+        if (!(entry > stop && entry < tp)) continue
+        const currentValue = Number.isFinite(p.marketValue) && p.marketValue > 0 ? p.marketValue : p.qty * p.mark!
+        const room = maxPositionValueUsdc - currentValue
+        if (!(room > 0)) continue
+        const isHighVol = p.sleeve === 'highVol'
+        if (isHighVol && !(hvShare > 0 && hvRiskRemaining > 0)) continue
+        let rawBudget = Math.min(input.usdcAvailable, room, newPositionCapUsdc)
+        if (isHighVol) rawBudget = Math.min(rawBudget, hvRemaining)
+        const budget = Math.min(room, capBudget(rawBudget))
+        if (budget < 1) continue
+        let size = affordableQty(budget, entry, fees.maker, baseInc)
+        const roomSize = floorToIncrement(room / p.mark!, baseInc)
+        size = Math.min(size, roomSize)
+        const stopLimit =
+          p.stopLimit != null && p.stopLimit > 0
+            ? p.stopLimit
+            : floorToIncrement(stop * (1 - caps.limitGapPct), priceInc)
+        if (isHighVol) {
+          const riskPerUnit = entryRiskPerUnit(entry, stopLimit, fees)
+          if (!(riskPerUnit > 0)) continue
+          const riskMaxSize = floorToIncrement(hvRiskRemaining / riskPerUnit, baseInc)
+          size = Math.min(size, riskMaxSize)
+        }
+        const baseMin = Number(prod.base_min_size || baseInc)
+        const quoteMin = Number(prod.quote_min_size || 1)
+        if (size < baseMin) continue
+        const notional = size * entry
+        if (notional < quoteMin) continue
+        intents.push({
+          kind: 'position.add',
+          product: p.product,
+          params: {
+            baseSize: size,
+            limitPrice: entry,
+            postOnly: true,
+            takeProfitPrice: tp,
+            stopTriggerPrice: stop,
+            stopLimitPrice: stopLimit,
+            orderUsdc: notional,
+            sizeUsdc: notional
+          },
+          reason: `Add to winner: mark ${p.mark} > avg ${p.avgEntry} (${(p.unrealizedPct ?? 0).toFixed(1)}%) and trend rising over last cycles — extending toward ${caps.maxPositionPct}% of equity`,
+          summary: `Add ${size} ${p.base} @ ${entry} (TP ${tp}, SL ${stop})`,
+          meta: { addToWinner: true, ...(isHighVol ? { sleeve: 'highVol' } : {}) }
         })
         break
       }

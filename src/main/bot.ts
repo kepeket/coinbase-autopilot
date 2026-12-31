@@ -369,6 +369,12 @@ export class Bot {
     return out
   }
 
+  private markSamplesByProduct(): Record<string, { ts: number; price: number }[]> {
+    const out: Record<string, { ts: number; price: number }[]> = {}
+    for (const [product, arr] of this.markSamples) out[product] = arr
+    return out
+  }
+
   private scheduleTimers(): void {
     if (this.timerMonitor) clearInterval(this.timerMonitor)
     if (this.timerCycle) clearInterval(this.timerCycle)
@@ -811,11 +817,13 @@ export class Bot {
       const trackedAvg = this.computeAvgEntry(product, qty)
       let avgEntry = trackedAvg ?? prev?.avgEntry ?? null
       const sells = openOrders.filter((o) => o.productId === product && o.side === 'SELL')
-      // Active attached exits surface as a single TAKE_PROFIT_STOP_LOSS order (trigger_bracket_gtc):
-      // limit_price = take-profit, stop_trigger_price = stop. Otherwise separate stop / limit orders.
-      const bracketOrder = sells.find((o) => o.type === 'TAKE_PROFIT_STOP_LOSS') || null
-      const stopOnly = sells.find((o) => o !== bracketOrder && o.type === 'STOP_LIMIT') || null
-      const tpOnly = sells.find((o) => o !== bracketOrder && o.type === 'LIMIT') || null
+      // Active attached exits surface as TAKE_PROFIT_STOP_LOSS orders (trigger_bracket_gtc):
+      // limit_price = take-profit, stop_trigger_price = stop. A winner extension can attach a
+      // second bracket for its added lot, so aggregate across all protective orders.
+      const brackets = sells.filter((o) => o.type === 'TAKE_PROFIT_STOP_LOSS')
+      const bracketOrder = brackets[0] || null
+      const stopOnly = sells.find((o) => o.type === 'STOP_LIMIT') || null
+      const tpOnly = sells.find((o) => o.type === 'LIMIT') || null
       const stopOrder = bracketOrder || stopOnly
       // Untradable dust keeps no trailing state; a later re-entry starts with a fresh high-water mark.
       const dust = isDustPosition({ qty, mark }, prod)
@@ -825,13 +833,15 @@ export class Bot {
         // stop inflated it above the actual traded high and blocked ratchets until price exceeded it.
         trailing = { hwm: mark ?? 0 }
       }
-      const stopPriceVal = bracketOrder
-        ? (bracketOrder.stopPrice ?? null)
-        : stopOnly
-          ? (stopOnly.stopPrice ?? stopOnly.limitPrice ?? null)
-          : null
-      const stopLimitVal = bracketOrder ? null : (stopOnly?.limitPrice ?? null)
-      const tpPriceVal = bracketOrder ? (bracketOrder.limitPrice ?? null) : (tpOnly?.limitPrice ?? null)
+      const positive = (v: number | null | undefined): v is number => v != null && Number.isFinite(v) && v > 0
+      const stopPrices = [
+        ...brackets.map((o) => o.stopPrice),
+        ...(stopOnly ? [stopOnly.stopPrice ?? stopOnly.limitPrice] : [])
+      ].filter(positive)
+      const tpPrices = [...brackets.map((o) => o.limitPrice), ...(tpOnly ? [tpOnly.limitPrice] : [])].filter(positive)
+      const stopPriceVal = stopPrices.length ? Math.max(...stopPrices) : null
+      const stopLimitVal = stopOnly?.limitPrice ?? null
+      const tpPriceVal = tpPrices.length ? Math.max(...tpPrices) : null
       const tpOrderIdVal = bracketOrder ? bracketOrder.orderId : tpOnly?.orderId
       const posView: PositionView = {
         product,
@@ -1143,6 +1153,7 @@ export class Bot {
           cooldownUntil: cooldownUntil || undefined,
           marketRiskOff: regime.riskOff,
           swingPctByProduct: this.swingPctByProduct(),
+          markSamplesByProduct: this.markSamplesByProduct(),
           now: Date.now()
         })
 

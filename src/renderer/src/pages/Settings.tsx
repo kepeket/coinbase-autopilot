@@ -116,6 +116,9 @@ export default function SettingsPage({ state, refresh }: { state: DashboardState
   const matrix = draft.policy.matrix
   const equity = state.day?.equity ?? 0
   const riskyBucketUsdc = (equity * Math.max(0, Number(caps.highVolSharePct) || 0)) / 100
+  const maxSlots = Math.max(1, Math.floor(Number(caps.maxPositions) || 1))
+  const newPositionCapUsdc = Math.max(0, equity - riskyBucketUsdc) / maxSlots
+  const maxPositionValueUsdc = (equity * Math.max(0, Number(caps.maxPositionPct) || 0)) / 100
   const riskyDeployed = state.positions.filter((p) => p.sleeve === 'highVol').reduce((s, p) => s + (p.marketValue || 0), 0)
   const riskyFree = Math.max(0, riskyBucketUsdc - riskyDeployed)
   const riskyUsedPct = riskyBucketUsdc > 0 ? Math.min(100, (riskyDeployed / riskyBucketUsdc) * 100) : 0
@@ -347,7 +350,7 @@ export default function SettingsPage({ state, refresh }: { state: DashboardState
         </div>
         <div className="grid gap-3 sm:grid-cols-3 xl:grid-cols-4">
           <NumField label="Max open positions" value={caps.maxPositions} step={1} min={1} max={20} onChange={(v) => mut((d) => { d.policy.caps.maxPositions = v })} />
-          <NumField label="Max % of equity per position" value={caps.maxPositionPct} step={5} min={1} max={100} onChange={(v) => mut((d) => { d.policy.caps.maxPositionPct = v })} />
+          <NumField label="Max % of equity per position" hint="cap after widening a winner" value={caps.maxPositionPct} step={5} min={1} max={100} onChange={(v) => mut((d) => { d.policy.caps.maxPositionPct = v })} />
           <NumField label="Daily loss breaker (%)" hint="exit all to USDC + cooldown" value={caps.dailyLossPct} step={0.5} min={0.1} onChange={(v) => mut((d) => { d.policy.caps.dailyLossPct = v })} />
           <NumField label="Breaker / floor cooldown (min)" hint="after daily breaker or overdrive floor · 0 = off" value={caps.cooldownMinutes} step={5} min={0} onChange={(v) => mut((d) => { d.policy.caps.cooldownMinutes = v })} />
           <NumField label="Max order size (USDC)" hint="0 = no cap" value={caps.maxOrderUsdc} step={1} min={0} onChange={(v) => mut((d) => { d.policy.caps.maxOrderUsdc = v })} />
@@ -369,6 +372,7 @@ export default function SettingsPage({ state, refresh }: { state: DashboardState
         </div>
         <div className="mt-3 text-[11px] leading-relaxed text-slate-500">
           Cooldown pauses <strong className="text-slate-300">new entries/adds only</strong> after the daily loss breaker or overdrive floor breach — ordinary stop-loss fills no longer lock the bot out. New entries are also paused while BTC-USDC is below its 1h EMA50 (market risk-off) and resume automatically when it reclaims it.
+          New positions are sized to <strong className="text-slate-300">(equity − risky bucket) ÷ max open positions</strong> (currently about {fmtUsd(newPositionCapUsdc)}), not the full {caps.maxPositionPct}% cap. A winning position (in profit and with its mark rising over the last 3 cycles) can add one slot-sized chunk per cycle up to <strong className="text-slate-300">{caps.maxPositionPct}% of equity</strong> ({fmtUsd(maxPositionValueUsdc)}).
           The entry target is independent of the daily goal: <strong className="text-slate-300">{caps.tpAtrMult}× ATR(4h)</strong>, gated at R:R ≥ {caps.minRiskReward}; the take-profit then ratchets up with price, staying {Number((caps.tpTrailPct * 100).toFixed(2))}% above the mark{caps.tpTrailPct > 0 ? '' : ' (off)'}.
           The trailing stop tracks <strong className="text-slate-300">{caps.trailAtrMult}× ATR(1h)</strong>, clamped to {Number((caps.trailMinPct * 100).toFixed(1))}%–{Number((caps.trailMaxPct * 100).toFixed(1))}% below the high-water mark; on live positions it is tightened to the <strong className="text-slate-300">{caps.swingTrailMult}× average 30s swing</strong> ({Number((caps.swingTrailMinPct * 100).toFixed(2))}%–{Number((caps.swingTrailMaxPct * 100).toFixed(2))}%) measured over the last 10 minutes and checked every monitor tick (30s). Once it would move above entry it locks at least the fee-inclusive break-even price.
           Aggressive, lower-R:R setups are handled separately by the risky equity bucket below.

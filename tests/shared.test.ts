@@ -10,6 +10,7 @@ import { normalizeOrder, parseAuthStatus } from '../src/main/coinbase/adapter'
 import { isPostOnlyCrossError } from '../src/main/bot'
 import { dayDisplayStatus, dayListTone, dayResultTone, isProtectiveFloorBreached } from '../src/shared/day'
 import { averageCostBasis, entryRiskPerUnit, isDustPosition } from '../src/shared/positions'
+import { isTrendRisingOverCycles } from '../src/shared/trend'
 import { StrategyEngine } from '../src/main/services/strategy'
 import { RiskService } from '../src/main/services/risk'
 import type { Candidate, DayState, PositionView, ProductInfo, Settings } from '../src/shared/types'
@@ -937,7 +938,7 @@ describe('dust positions', () => {
     const intent = out.intents.find((i) => i.kind === 'entry.new' && i.product === 'HOME-USDC')
     expect(intent).toBeTruthy()
     expect(intent!.meta?.sleeve).toBe('highVol')
-    expect(Number(intent!.params.orderUsdc)).toBeLessThanOrEqual(10) // 10% equity sleeve, not the 50% standard budget
+    expect(Number(intent!.params.orderUsdc)).toBeLessThanOrEqual(7.5 + 1e-9) // (100 − 10% risky bucket) / 12 slots, not 50%
     // Sized so the risky entry's stop risk cannot exceed the normal position's $1 risk budget.
     const orderRisk = Number(intent!.params.baseSize) * (Number(intent!.params.limitPrice) - Number(intent!.params.stopTriggerPrice))
     expect(orderRisk).toBeLessThanOrEqual(1 + 1e-9)
@@ -1168,5 +1169,291 @@ describe('day display status', () => {
     expect(isProtectiveFloorBreached({ ...base, floorTriggered: true })).toBe(false)
     expect(isProtectiveFloorBreached({ ...base, equity: 100 })).toBe(false)
     expect(isProtectiveFloorBreached({ ...base, equityFloor: null })).toBe(false)
+  })
+})
+
+describe('position sizing and winner extension', () => {
+  const product = {
+    product_id: 'HOME-USDC',
+    price: '0.01564',
+    price_increment: '0.0000001',
+    base_increment: '1',
+    base_min_size: '1',
+    quote_min_size: '1',
+    status: 'online',
+    product_type: 'SPOT'
+  } as ProductInfo
+  const products = new Map<string, ProductInfo>([['HOME-USDC', product]])
+  const fees = { maker: 0.0025, taker: 0.005, tier: 'Intro' }
+  const day = {
+    date: '2026-12-31',
+    startEquity: 200,
+    equity: 200,
+    realized: 0,
+    unrealized: 0,
+    fees: 0,
+    pnlNet: 0,
+    pnlPct: 0,
+    goalType: 'pct',
+    goalValue: 6,
+    goalUsdc: 12,
+    goalStatus: 'missed',
+    overdrive: false,
+    equityFloor: null,
+    floorArmed: false,
+    floorTriggered: false,
+    breakerTriggered: false
+  } as DayState
+  const candidate = {
+    product: 'HOME-USDC',
+    price: 0.01564,
+    pct24: 10,
+    volUsd: 5_000_000,
+    spreadBps: 0,
+    score: 80,
+    flags: [],
+    metrics: {},
+    proposal: {
+      entry: 0.0156,
+      stop: 0.015,
+      stopLimit: 0.0148,
+      takeProfit: 0.016,
+      targetNetPct: 2,
+      grossNeededPct: 2.5,
+      riskReward: 0.5,
+      stopRiskPct: 3.8
+    },
+    reasons: ['test']
+  } as unknown as Candidate
+  const baseSettings = (over: Partial<Settings['policy']['caps']> = {}) =>
+    mergeSettings({
+      policy: {
+        ...createDefaultPolicy(),
+        caps: {
+          ...createDefaultPolicy().caps,
+          minRiskReward: 0.4,
+          minScore: 60,
+          maxPositions: 12,
+          maxPositionPct: 50,
+          highVolSharePct: 10,
+          ...over
+        }
+      }
+    }) as Settings
+  const pos = {
+    product: 'HOME-USDC',
+    base: 'HOME',
+    qty: 100,
+    available: 100,
+    avgEntry: 0.01,
+    mark: 0.01564,
+    marketValue: 1.564,
+    unrealized: 0.564,
+    unrealizedPct: 56.4,
+    stopPrice: 0.0145,
+    tpPrice: 0.02,
+    trailing: { hwm: 0.01564, lastMoveAt: 0 }
+  } as PositionView
+  const cycleMs = 5 * 60_000
+  const risingSamples = (now: number) => [
+    { ts: now - 2 * cycleMs, price: 0.015 },
+    { ts: now - cycleMs, price: 0.0153 },
+    { ts: now, price: 0.01564 }
+  ]
+
+  it('sizes a new position as (equity - risky bucket) / max positions, capped by max % and cash', () => {
+    const strategy = new StrategyEngine()
+    const build = (settings: Settings, usdcAvailable = 1000, equity = 120) =>
+      strategy.build({
+        settings,
+        fees,
+        day: { ...day, equity },
+        positions: [],
+        openOrders: [],
+        candidates: [candidate],
+        usdcAvailable,
+        equity,
+        products,
+        pendingKeys: new Set<string>(),
+        now: Date.now()
+      })
+    // equity 120, risky bucket 10% = 12, normal equity 108 / 12 slots = 9
+    const out12 = build(baseSettings({ maxPositions: 12 }))
+    const entry12 = out12.intents.find((i) => i.kind === 'entry.new')
+    expect(entry12).toBeTruthy()
+    expect(Number(entry12!.params.orderUsdc)).toBeLessThanOrEqual(9 + 1e-9)
+    expect(Number(entry12!.params.orderUsdc)).toBeGreaterThan(8)
+
+    // maxPositions 2 -> (108)/2 = 54, still under 50% of equity (60)
+    const out2 = build(baseSettings({ maxPositions: 2 }))
+    const entry2 = out2.intents.find((i) => i.kind === 'entry.new')
+    expect(entry2).toBeTruthy()
+    expect(Number(entry2!.params.orderUsdc)).toBeLessThanOrEqual(54 + 1e-9)
+    expect(Number(entry2!.params.orderUsdc)).toBeGreaterThan(53)
+
+    // maxPositionPct is still a hard ceiling: 5% of 120 = 6 < 9 slot cap
+    const outTight = build(baseSettings({ maxPositions: 12, maxPositionPct: 5 }))
+    const entryTight = outTight.intents.find((i) => i.kind === 'entry.new')
+    expect(entryTight).toBeTruthy()
+    expect(Number(entryTight!.params.orderUsdc)).toBeLessThanOrEqual(6 + 1e-9)
+
+    // available cash caps the entry too
+    const outCash = build(baseSettings({ maxPositions: 12 }), 5)
+    const entryCash = outCash.intents.find((i) => i.kind === 'entry.new')
+    expect(entryCash).toBeTruthy()
+    expect(Number(entryCash!.params.orderUsdc)).toBeLessThanOrEqual(5 + 1e-9)
+  })
+
+  it('extends a winning position in chunks when mark trend rises over recent cycles', () => {
+    const strategy = new StrategyEngine()
+    const now = Date.now()
+    const build = (over: Record<string, any> = {}) =>
+      strategy.build({
+        settings: baseSettings(),
+        fees,
+        day,
+        positions: [pos],
+        openOrders: [],
+        candidates: [],
+        usdcAvailable: 100,
+        equity: 200,
+        products,
+        pendingKeys: new Set<string>(),
+        markSamplesByProduct: { 'HOME-USDC': risingSamples(now) },
+        now,
+        ...over
+      })
+
+    const out = build()
+    const add = out.intents.find((i) => i.kind === 'position.add')
+    expect(add).toBeTruthy()
+    expect(add!.product).toBe('HOME-USDC')
+    // Chunk ≤ one slot = (200 - 20) / 12 = 15 USDC, and keeps TP/SL attached to the add.
+    expect(Number(add!.params.orderUsdc)).toBeLessThanOrEqual(15 + 1e-9)
+    expect(Number(add!.params.orderUsdc)).toBeGreaterThan(14)
+    expect(Number(add!.params.takeProfitPrice)).toBe(0.02)
+    expect(Number(add!.params.stopTriggerPrice)).toBe(0.0145)
+    expect(add!.reason).toContain('Add to winner')
+    expect(add!.meta?.addToWinner).toBe(true)
+
+    // Flat or falling marks do not trigger widening.
+    const flat = [{ ts: now - 2 * cycleMs, price: 0.01564 }, { ts: now - cycleMs, price: 0.01564 }, { ts: now, price: 0.01564 }]
+    expect(build({ markSamplesByProduct: { 'HOME-USDC': flat } }).intents.some((i) => i.kind === 'position.add')).toBe(false)
+    const falling = [{ ts: now - 2 * cycleMs, price: 0.01564 }, { ts: now - cycleMs, price: 0.0153 }, { ts: now, price: 0.015 }]
+    expect(build({ markSamplesByProduct: { 'HOME-USDC': falling } }).intents.some((i) => i.kind === 'position.add')).toBe(false)
+    expect(build({ markSamplesByProduct: {} }).intents.some((i) => i.kind === 'position.add')).toBe(false)
+
+    // Losing positions are not extended, even while their mark rises.
+    expect(
+      build({ positions: [{ ...pos, avgEntry: 0.02 }] }).intents.some((i) => i.kind === 'position.add')
+    ).toBe(false)
+
+    // Already at/above maxPositionPct of equity: no room left to widen.
+    const atCap = { ...pos, qty: 7000, marketValue: 7000 * 0.01564, avgEntry: 0.01 }
+    expect(build({ positions: [atCap] }).intents.some((i) => i.kind === 'position.add')).toBe(false)
+
+    // Remaining room below one slot caps the chunk to the room (200*50% = 100 cap; value 90 -> 10).
+    const nearCap = { ...pos, qty: 5754, marketValue: 90, avgEntry: 0.01 }
+    const roomAdd = build({ positions: [nearCap] }).intents.find((i) => i.kind === 'position.add')
+    expect(roomAdd).toBeTruthy()
+    expect(Number(roomAdd!.params.orderUsdc)).toBeLessThanOrEqual(10 + 1e-9)
+
+    // Open BUY already in flight blocks another add for the same product.
+    const openBuy = {
+      orderId: 'buy-1',
+      productId: 'HOME-USDC',
+      side: 'BUY',
+      type: 'LIMIT',
+      status: 'OPEN',
+      baseSize: 100,
+      limitPrice: 0.0156
+    }
+    expect(build({ openOrders: [openBuy] }).intents.some((i) => i.kind === 'position.add')).toBe(false)
+  })
+
+  it('risk enforces maxPositionPct on new entries and additions', () => {
+    const risk = new RiskService()
+    const settings = baseSettings({ maxPositionPct: 10 })
+    const intent = {
+      kind: 'position.add' as const,
+      product: 'HOME-USDC',
+      params: { baseSize: 100, limitPrice: 0.0156, takeProfitPrice: 0.016, stopTriggerPrice: 0.015 },
+      reason: 'test',
+      summary: 'test'
+    }
+    const ctx = {
+      settings,
+      fees,
+      usdcAvailable: 100,
+      equity: 100,
+      products,
+      openOrders: [],
+      positions: [{ ...pos, qty: 600, marketValue: 600 * 0.01564 }] // value ~9.38 of 10 cap
+    }
+    expect(risk.validate(intent, ctx)).toMatchObject({
+      decision: 'forbidden',
+      reasons: expect.arrayContaining([expect.stringContaining('exceeds 10% of equity per position')])
+    })
+    // Same add fits when the existing position leaves enough room under the cap.
+    expect(
+      risk.validate(intent, {
+        ...ctx,
+        positions: [{ ...pos, qty: 531, marketValue: 531 * 0.01564 }] // value ~8.30 of 10 cap
+      }).decision
+    ).not.toBe('forbidden')
+    // New entries above max % of equity are rejected too.
+    expect(
+      risk.validate(
+        {
+          kind: 'entry.new',
+          product: 'HOME-USDC',
+          params: { baseSize: 1000, limitPrice: 0.0156, takeProfitPrice: 0.016, stopTriggerPrice: 0.015 },
+          reason: 'test',
+          summary: 'test'
+        },
+        { ...ctx, positions: [] }
+      ).decision
+    ).toBe('forbidden')
+  })
+
+  it('detects rising marks over cycles from samples', () => {
+    const now = 10_000_000
+    expect(isTrendRisingOverCycles(risingSamples(now), now, 5)).toBe(true)
+    expect(
+      isTrendRisingOverCycles(
+        [
+          { ts: now - 10 * 60_000, price: 1 },
+          { ts: now - 5 * 60_000, price: 1 },
+          { ts: now, price: 1 }
+        ],
+        now,
+        5
+      )
+    ).toBe(false)
+    expect(
+      isTrendRisingOverCycles(
+        [
+          { ts: now - 10 * 60_000, price: 1 },
+          { ts: now - 5 * 60_000, price: 2 },
+          { ts: now, price: 3 }
+        ],
+        now,
+        5
+      )
+    ).toBe(true)
+    expect(isTrendRisingOverCycles([{ ts: now, price: 1 }], now, 5)).toBe(false)
+    expect(isTrendRisingOverCycles([], now, 5)).toBe(false)
+    // Stale samples from long ago cannot fake an uptrend.
+    expect(
+      isTrendRisingOverCycles(
+        [
+          { ts: now - 40 * 60_000, price: 1 },
+          { ts: now - 35 * 60_000, price: 2 },
+          { ts: now - 30 * 60_000, price: 3 }
+        ],
+        now,
+        5
+      )
+    ).toBe(false)
   })
 })

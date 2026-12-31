@@ -3,6 +3,13 @@
 All notable changes to **Autopilot — Coinbase Trader** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses semantic versioning.
 
+## [0.9.20] — 2026-12-31
+
+### Changed
+- **New-position sizing:** new entries are now capped at `(equity − risky equity bucket) ÷ max open positions` (with 12 max positions and a 10% risky bucket, 7.5% of equity per slot) instead of opening at the full `maxPositionPct` cap. `maxPositionPct` remains the hard ceiling and is still enforced by risk validation (and caps the resulting position on adds).
+- **Winning-position widening:** a position that is in profit and whose mark rose across the last 3 cycles (5-minute cycle samples) can extend by one slot-sized chunk per cycle (no same-cycle ratchet/tp churn), keeping total exposure ≤ `maxPositionPct` of equity, available USDC and order-size/overdrive caps. High-vol sleeve adds also obey the bucket cap and risk-parity budget. New `position.add` intents flow through the existing policy/approval flow.
+- **Multiple protective brackets:** adding to a winner attaches a bracket for the added lot; stop ratchets and take-profit moves now consolidate all protective brackets into one bracket sized for the full position (with rollback to all previous orders if replacement creation fails), and reconciliation aggregates stop/take-profit levels across brackets.
+
 ## [0.9.19] — 2026-12-31
 
 ### Changed
