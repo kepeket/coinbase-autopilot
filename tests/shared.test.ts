@@ -8,7 +8,7 @@ import { sanitizeSettingsPatch } from '../src/main/services/llm'
 import { Db } from '../src/main/db'
 import { normalizeOrder, parseAuthStatus } from '../src/main/coinbase/adapter'
 import { isPostOnlyCrossError } from '../src/main/bot'
-import { dayDisplayStatus, dayResultTone, isProtectiveFloorBreached } from '../src/shared/day'
+import { dayDisplayStatus, dayListTone, dayResultTone, isProtectiveFloorBreached } from '../src/shared/day'
 import { averageCostBasis, entryRiskPerUnit, isDustPosition } from '../src/shared/positions'
 import { StrategyEngine } from '../src/main/services/strategy'
 import { RiskService } from '../src/main/services/risk'
@@ -64,6 +64,13 @@ describe('daily result tone', () => {
     expect(dayResultTone({ ...base, pnlPct: 5.49 })).toBe('red')
     expect(dayResultTone({ goalType: 'amount', goalValue: 10, goalUsdc: 10, startEquity: 200, pnlPct: 5.2 })).toBe('green')
     expect(dayResultTone({ goalType: 'pct', goalValue: 0, pnlPct: -0.6 })).toBe('red')
+  })
+  it('list tone is simpler: >0 green, >target gold, <=0 red', () => {
+    expect(dayListTone({ pnlNet: 15, goalUsdc: 10 })).toBe('gold')
+    expect(dayListTone({ pnlNet: 10, goalUsdc: 10 })).toBe('green')
+    expect(dayListTone({ pnlNet: 0.01, goalUsdc: 10 })).toBe('green')
+    expect(dayListTone({ pnlNet: 0, goalUsdc: 10 })).toBe('red')
+    expect(dayListTone({ pnlNet: -3, goalUsdc: 10 })).toBe('red')
   })
 })
 

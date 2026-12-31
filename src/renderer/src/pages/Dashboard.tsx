@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react'
 import { ArrowUpRight, ArrowDownRight, Target, Activity, CalendarDays, BrainCircuit, Wallet, TrendingUp, RefreshCw, Trophy, Snowflake } from 'lucide-react'
 import type { DashboardState } from '../../../shared/types'
 import { computeMonthlyProgress } from '../../../shared/goal'
-import { dayDisplayStatus, dayResultTone } from '../../../shared/day'
+import { dayDisplayStatus, dayListTone, dayResultTone } from '../../../shared/day'
 import { Badge, Card, EmptyState, Progress, Stat, fmtPct, fmtUsd, timeAgo } from '../ui'
 import EquityCurve from '../components/EquityCurve'
 
@@ -347,7 +347,7 @@ export default function Dashboard({ state, refresh }: { state: DashboardState; r
               <div className="max-h-28 space-y-1 overflow-y-auto pr-1 text-[11px]">
                 {[...state.dayHistory].slice(0, 7).map((d) => {
                   const ds = dayDisplayStatus(d.date, d.status, todayUtc)
-                  const tone = dayResultTone(d)
+                  const listTone = dayListTone(d)
                   return (
                     <div key={d.date} className="flex items-center justify-between rounded-md px-1.5 py-1 hover:bg-white/[0.03]">
                       <span className="flex items-center gap-1.5 text-slate-400">
@@ -359,9 +359,9 @@ export default function Dashboard({ state, refresh }: { state: DashboardState; r
                       <span
                         className={
                           'tabular-nums ' +
-                          (tone === 'gold'
+                          (listTone === 'gold'
                             ? 'text-amber-300'
-                            : tone === 'green'
+                            : listTone === 'green'
                               ? 'text-emerald-400'
                               : 'text-rose-400')
                         }

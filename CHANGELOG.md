@@ -3,6 +3,11 @@
 All notable changes to **Autopilot — Coinbase Trader** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses semantic versioning.
 
+## [0.9.19] — 2026-12-31
+
+### Changed
+- **Daily-results list tone simplified:** the calendar squares keep the ±0.5pp-of-target rule (and today stays striped), while the daily list/numbers now use: **> 0 green**, **> target gold**, **<= 0 red**.
+
 ## [0.9.18] — 2026-12-31
 
 ### Changed

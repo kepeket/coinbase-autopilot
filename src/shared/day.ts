@@ -37,6 +37,15 @@ export function dayResultTone(day: {
   return 'red'
 }
 
+/** Simpler tone for the daily-results list/numbers: > 0 green, > target gold, <= 0 red. */
+export function dayListTone(day: { pnlNet: number; goalUsdc: number }): DayResultTone {
+  const pnl = Number(day.pnlNet) || 0
+  const target = Number(day.goalUsdc) || 0
+  if (target > 0 && pnl > target) return 'gold'
+  if (pnl > 0) return 'green'
+  return 'red'
+}
+
 /** True once the armed overdrive floor is breached and protective liquidation should run now. */
 export function isProtectiveFloorBreached(
   day: Pick<DayState, 'equity' | 'equityFloor' | 'floorArmed' | 'floorTriggered'> | null | undefined
