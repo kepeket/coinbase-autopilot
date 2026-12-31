@@ -6,7 +6,7 @@ import { MarketData } from './services/marketdata'
 import { AnalysisService } from './services/analysis'
 import { StrategyEngine } from './services/strategy'
 import { RiskService } from './services/risk'
-import { isDustPosition, summarizeSleeveRisk } from '../shared/positions'
+import { averageCostBasis, isDustPosition, summarizeSleeveRisk } from '../shared/positions'
 import { ExecutionService } from './services/execution'
 import { PaperBroker, type PaperPosition } from './services/paper'
 import { LlmService } from './services/llm'
@@ -34,6 +34,11 @@ import type {
   ProductInfo,
   Settings
 } from '../shared/types'
+
+/** True when Coinbase rejected a post-only order because its price would cross the book. */
+export function isPostOnlyCrossError(message: string): boolean {
+  return /post[_\s-]?only/i.test(message) && /(execute immediately|limit price|cross)/i.test(message)
+}
 
 export interface Snapshot {
   connected: boolean
@@ -113,6 +118,9 @@ export class Bot {
   private decidingApprovals = new Set<string>()
   private lastCycleAt?: string
   private lastMonitorAt?: string
+  /** 30s monitor mark samples per product (last ~20 min) for the adaptive swing trail. */
+  private markSamples = new Map<string, { ts: number; price: number }[]>()
+  private lastFastFailLog = new Map<string, number>()
   nextCycleAt?: string
   lastError?: string
   private lastErrorSource: 'monitor' | 'cycle' | null = null
@@ -138,6 +146,44 @@ export class Bot {
         db.kvSet('settings', this.settings)
       }
       db.kvSet('trail_defaults_v1', { ts: new Date().toISOString() })
+    }
+    // Tight swing trail migration: poll ratchets every monitor tick (30s) instead of only the 5-min
+    // cycle, and reset stored high-water marks so the narrower trail starts from current marks.
+    if (!db.kvGet('trail_swing_v1')) {
+      const caps = this.settings.policy.caps
+      if (Number(caps.trailThrottleSec) > 30) {
+        this.settings = mergeSettings({
+          ...this.settings,
+          policy: {
+            ...this.settings.policy,
+            caps: { ...this.settings.policy.caps, trailThrottleSec: 30 }
+          }
+        })
+        db.kvSet('settings', this.settings)
+      }
+      try {
+        db.db.prepare('UPDATE positions SET trailing = NULL').run()
+      } catch {
+        /* non-fatal */
+      }
+      db.kvSet('trail_swing_v1', { ts: new Date().toISOString() })
+    }
+    // Replay-tuned swing trail defaults (last-6h backtest): 1.5× avg 30s swing, 1% floor, 2% cap.
+    if (!db.kvGet('swing_trail_v2')) {
+      this.settings = mergeSettings({
+        ...this.settings,
+        policy: {
+          ...this.settings.policy,
+          caps: {
+            ...this.settings.policy.caps,
+            swingTrailMult: 1.5,
+            swingTrailMinPct: 0.01,
+            swingTrailMaxPct: 0.02
+          }
+        }
+      })
+      db.kvSet('settings', this.settings)
+      db.kvSet('swing_trail_v2', { ts: new Date().toISOString() })
     }
     // Dev/unpackaged builds must never place real orders alongside the production app.
     if (!this.liveAllowed && this.settings.mode === 'live') {
@@ -170,6 +216,17 @@ export class Bot {
         /* non-fatal migration */
       }
       db.kvSet('history_cleanup_v3', { ts: new Date().toISOString() })
+    }
+    // One-time repair: avgEntry used to average every historical BUY fill and ignored sells, so
+    // re-entered tokens (after a full exit) showed a stale blended cost basis and inflated
+    // unrealized P&L. Clear stored values so reconcile rebuilds them from chronological fills.
+    if (!db.kvGet('cost_basis_v2')) {
+      try {
+        db.db.prepare('UPDATE positions SET avg_entry = NULL').run()
+      } catch {
+        /* non-fatal migration */
+      }
+      db.kvSet('cost_basis_v2', { ts: new Date().toISOString() })
     }
   }
 
@@ -266,6 +323,52 @@ export class Bot {
     this.timerCycle = null
   }
 
+  /** Record one mark sample per product per monitor tick (≈30s) for the swing trail estimate. */
+  private recordMarkSamples(): void {
+    const now = Date.now()
+    const seen = new Set<string>()
+    for (const p of this.snapshot.positions) {
+      if (!(p.qty > 0) || p.mark == null || !(p.mark > 0)) continue
+      seen.add(p.product)
+      const arr = this.markSamples.get(p.product) || []
+      const last = arr[arr.length - 1]
+      if (!last || now - last.ts >= 5000) arr.push({ ts: now, price: p.mark })
+      while (arr.length && now - arr[0].ts > 20 * 60 * 1000) arr.shift()
+      if (arr.length > 60) arr.splice(0, arr.length - 60)
+      this.markSamples.set(p.product, arr)
+    }
+    // Drop samples for products no longer held.
+    for (const product of this.markSamples.keys()) if (!seen.has(product)) this.markSamples.delete(product)
+  }
+
+  /** Average absolute 30s mark move (%), normalized by actual sample spacing, over the last ~10 min. */
+  private recentSwingPct(product: string): number | null {
+    const arr = this.markSamples.get(product)
+    if (!arr || arr.length < 4) return null
+    let sum = 0
+    let n = 0
+    for (let i = Math.max(1, arr.length - 21); i < arr.length; i++) {
+      const dt = (arr[i].ts - arr[i - 1].ts) / 1000
+      if (!(dt >= 5) || dt > 120) continue
+      const prev = arr[i - 1].price
+      if (!(prev > 0)) continue
+      const pct = Math.abs(arr[i].price / prev - 1) * 100
+      if (!Number.isFinite(pct)) continue
+      sum += pct * Math.sqrt(30 / dt)
+      n++
+    }
+    return n >= 3 ? sum / n : null
+  }
+
+  private swingPctByProduct(): Record<string, number> {
+    const out: Record<string, number> = {}
+    for (const p of this.snapshot.positions) {
+      const s = this.recentSwingPct(p.product)
+      if (s != null) out[p.product] = s
+    }
+    return out
+  }
+
   private scheduleTimers(): void {
     if (this.timerMonitor) clearInterval(this.timerMonitor)
     if (this.timerCycle) clearInterval(this.timerCycle)
@@ -284,6 +387,7 @@ export class Bot {
     try {
       this.lastMonitorAt = new Date().toISOString()
       await this.reconcile()
+      if (this.snapshot.connected) this.recordMarkSamples()
       // A transient monitor failure (e.g. Coinbase CLI/network "fetch failed") must not keep the
       // "Last issue" banner up after monitoring has recovered. Cycle errors clear at the next cycle.
       if (this.lastErrorSource === 'monitor') {
@@ -293,13 +397,12 @@ export class Bot {
       // The protective floor is checked on every monitor tick, not only every 5-minute cycle:
       // waiting for the next cycle lets equity fall well below the target before liquidating.
       // Dry-run keeps simulating only in full cycles so it does not spam dry-run decisions.
-      if (
-        this.snapshot.connected &&
-        !this.settings.killSwitch &&
-        !this.isDryRun() &&
-        isProtectiveFloorBreached(this.dayState)
-      ) {
+      const floorBreached =
+        this.snapshot.connected && !this.settings.killSwitch && !this.isDryRun() && isProtectiveFloorBreached(this.dayState)
+      if (floorBreached) {
         await this.runCycle()
+      } else if (this.snapshot.connected && !this.settings.killSwitch && !this.isDryRun() && !this.snapshot.paper) {
+        await this.runFastPositionManagement()
       }
       this.onChange()
     } catch (e: any) {
@@ -703,8 +806,10 @@ export class Bot {
       const qty = c.avail + c.hold
       if (!(qty > 0)) continue
       const prev = prevPositions.get(product)
-      let avgEntry = prev?.avgEntry ?? null
-      if (avgEntry == null) avgEntry = this.computeAvgEntry(product)
+      // Rebuild the current lot's cost basis from tracked fills when they reconcile with qty;
+      // otherwise keep the stored value (or null for pre-existing holdings with unknown basis).
+      const trackedAvg = this.computeAvgEntry(product, qty)
+      let avgEntry = trackedAvg ?? prev?.avgEntry ?? null
       const sells = openOrders.filter((o) => o.productId === product && o.side === 'SELL')
       // Active attached exits surface as a single TAKE_PROFIT_STOP_LOSS order (trigger_bracket_gtc):
       // limit_price = take-profit, stop_trigger_price = stop. Otherwise separate stop / limit orders.
@@ -716,8 +821,9 @@ export class Bot {
       const dust = isDustPosition({ qty, mark }, prod)
       let trailing = dust ? null : (prev?.trailing ?? null)
       if (stopOrder && !trailing) {
-        const stop = stopOrder.stopPrice ?? stopOrder.limitPrice ?? null
-        if (stop) trailing = { hwm: Math.max(mark ?? 0, stop / (1 - this.settings.policy.caps.trailPct)) }
+        // Start the trailing high-water mark at the current mark; deriving it from the initial
+        // stop inflated it above the actual traded high and blocked ratchets until price exceeded it.
+        trailing = { hwm: mark ?? 0 }
       }
       const stopPriceVal = bracketOrder
         ? (bracketOrder.stopPrice ?? null)
@@ -839,17 +945,8 @@ export class Bot {
     }
   }
 
-  private computeAvgEntry(product: string): number | null {
-    const fills = this.db.fillsForProduct(product)
-    const buys = fills.filter((f) => f.side === 'BUY')
-    if (!buys.length) return null
-    let qty = 0
-    let cost = 0
-    for (const f of buys) {
-      qty += f.size
-      cost += f.size * f.price + f.commission
-    }
-    return qty > 0 ? cost / qty : null
+  private computeAvgEntry(product: string, expectedQty?: number): number | null {
+    return averageCostBasis(this.db.fillsForProduct(product), expectedQty)
   }
 
   // ---------------- day stats ----------------
@@ -1045,6 +1142,7 @@ export class Bot {
           pendingKeys,
           cooldownUntil: cooldownUntil || undefined,
           marketRiskOff: regime.riskOff,
+          swingPctByProduct: this.swingPctByProduct(),
           now: Date.now()
         })
 
@@ -1075,8 +1173,8 @@ export class Bot {
         }
 
         let allExitsOk = true
-        for (const intent of plan.intents) {
-          const risk = this.risk.validate(intent, {
+        for (let intent of plan.intents) {
+          const riskCtx = {
             settings,
             fees,
             usdcAvailable: this.snapshot.usdc.available,
@@ -1087,7 +1185,8 @@ export class Bot {
             cooldownUntil: this.activeCooldownUntil() || undefined,
             marketRiskOff: regime.riskOff,
             floorTriggered: day.floorTriggered
-          })
+          }
+          let risk = this.risk.validate(intent, riskCtx)
           if (risk.decision === 'forbidden') {
             this.logDecision(cycleId, 'intent.forbidden', `${intent.summary || intent.reason} — ${risk.reasons.join('; ')}`, { intent, risk })
             if (intent.kind === 'exit.toUsdc') allExitsOk = false
@@ -1102,6 +1201,27 @@ export class Bot {
                 preview = await this.adapter.preview(risk.previewParams)
               } catch (e: any) {
                 preview = { error: e?.message || String(e) }
+              }
+              // If the book moved between scan and preview so a post-only entry would cross,
+              // re-quote/reprice (downward only) and revalidate before presenting the approval.
+              const isEntry = intent.kind === 'entry.new' || intent.kind === 'position.add'
+              if (preview?.error && isEntry && isPostOnlyCrossError(String(preview.error))) {
+                try {
+                  const refreshed = await this.refreshEntryForExecution(intent)
+                  const revalidated = this.risk.validate(refreshed.intent, riskCtx)
+                  if (revalidated.decision === 'forbidden') {
+                    this.logDecision(cycleId, 'intent.forbidden', `${refreshed.intent.summary || refreshed.intent.reason} — ${revalidated.reasons.join('; ')}`, {
+                      intent: refreshed.intent,
+                      risk: revalidated
+                    })
+                    continue
+                  }
+                  intent = refreshed.intent
+                  preview = refreshed.preview
+                  risk = revalidated
+                } catch (e: any) {
+                  preview = { error: e?.message || String(e) }
+                }
               }
             } else if (this.snapshot.paper) {
               preview = { paper: true, ...intent.params }
@@ -1119,12 +1239,24 @@ export class Bot {
             continue
           }
           // auto-execute
-          const res = await this.execution.execute(intent, {
+          const execCtx = () => ({
             fees,
             paper: this.snapshot.paper,
             bestBid: this.snapshot.positions.find((p) => p.product === intent.product)?.mark ?? undefined
           })
-          this.logDecision(cycleId, res.ok ? 'intent.executed' : 'intent.failed', `${intent.summary || intent.reason} — ${res.message}`, { intent, res })
+          let res = await this.execution.execute(intent, execCtx())
+          const isEntry = !this.snapshot.paper && (intent.kind === 'entry.new' || intent.kind === 'position.add')
+          for (let attempt = 1; isEntry && !res.ok && attempt <= 2 && isPostOnlyCrossError(res.message); attempt++) {
+            try {
+              const refreshed = await this.refreshEntryForExecution(intent)
+              intent = refreshed.intent
+              res = await this.execution.execute(intent, execCtx())
+            } catch (e: any) {
+              res = { ok: false, message: `post-only retry failed: ${e?.message || String(e)}` }
+            }
+          }
+          const autoLabel = intent.kind === 'entry.new' && intent.meta?.sleeve === 'highVol' ? 'AUTO (high-vol sleeve): ' : ''
+          this.logDecision(cycleId, res.ok ? 'intent.executed' : 'intent.failed', `${autoLabel}${intent.summary || intent.reason} — ${res.message}`, { intent, res })
           if (!res.ok) {
             this.lastError = res.message
             this.lastErrorSource = 'cycle'
@@ -1190,16 +1322,114 @@ export class Bot {
     }
   }
 
+  /**
+   * Fast 30s monitor pass: restore missing protection, ratchet trailing stops and trail TPs using
+   * the adaptive swing width. Never scans/opens new entries or handles protective exits.
+   */
+  private async runFastPositionManagement(): Promise<void> {
+    if (this.cycling || !this.snapshot.connected || !this.dayState) return
+    if (this.settings.killSwitch || this.isDryRun() || this.snapshot.paper) return
+    if (!this.snapshot.positions.some((p) => p.qty > 0)) return
+    this.cycling = true
+    try {
+      const settings = this.settings
+      const fees = this.fees
+      const day = this.dayState
+      const equity = this.snapshot.equity
+      const plan = this.strategy.build({
+        settings,
+        fees,
+        day,
+        positions: this.snapshot.positions,
+        openOrders: this.snapshot.openOrders,
+        candidates: this.candidates,
+        usdcAvailable: this.snapshot.usdc.available,
+        equity,
+        products: this.snapshot.products,
+        pendingKeys: new Set<string>(),
+        cooldownUntil: this.activeCooldownUntil() || undefined,
+        swingPctByProduct: this.swingPctByProduct(),
+        positionsOnly: true,
+        now: Date.now()
+      })
+      // Persist updated high-water marks / current trail width even when no order is placed.
+      const rows = this.db.listPositions()
+      for (const [product, tr] of Object.entries(plan.trailing)) {
+        const row = rows.find((p) => p.product === product)
+        if (!row) continue
+        if (!row.trailing || row.trailing.hwm !== tr.hwm || row.trailing.trailPct !== tr.trailPct) {
+          this.db.savePosition({ ...row, trailing: { ...(row.trailing || {}), hwm: tr.hwm, trailPct: tr.trailPct } })
+        }
+      }
+      const riskCtx = {
+        settings,
+        fees,
+        usdcAvailable: this.snapshot.usdc.available,
+        equity,
+        positions: this.snapshot.positions,
+        openOrders: this.snapshot.openOrders,
+        products: this.snapshot.products,
+        cooldownUntil: this.activeCooldownUntil() || undefined,
+        floorTriggered: day.floorTriggered
+      }
+      for (const intent of plan.intents) {
+        if (intent.kind !== 'protect.position' && intent.kind !== 'stop.ratchet' && intent.kind !== 'tp.set') continue
+        const risk = this.risk.validate(intent, riskCtx)
+        if (risk.decision !== 'auto') continue
+        const res = await this.execution.execute(intent, {
+          fees,
+          paper: false,
+          bestBid: this.snapshot.positions.find((p) => p.product === intent.product)?.mark ?? undefined
+        })
+        if (res.ok) {
+          this.logDecision(null, 'intent.executed', `${intent.summary || intent.reason} — ${res.message}`, { intent, res })
+        } else {
+          const key = `${intent.kind}:${intent.product || ''}:${res.message.slice(0, 120)}`
+          const last = this.lastFastFailLog.get(key) ?? 0
+          if (Date.now() - last >= 300_000) {
+            this.lastFastFailLog.set(key, Date.now())
+            this.logDecision(null, 'intent.failed', `${intent.summary || intent.reason} — ${res.message}`, { intent, res })
+          }
+        }
+        if (res.ok && (intent.kind === 'stop.ratchet' || intent.kind === 'tp.set') && intent.product) {
+          const row = this.db.listPositions().find((p) => p.product === intent.product)
+          if (row) {
+            if (intent.kind === 'stop.ratchet') {
+              this.db.savePosition({
+                ...row,
+                stopPrice: Number(intent.params.stopPrice),
+                stopLimit: Number(intent.params.limitPrice),
+                trailing: { ...(row.trailing || { hwm: 0 }), ...(intent.meta?.trailing || {}), lastMoveAt: Date.now() }
+              })
+            } else {
+              this.db.savePosition({
+                ...row,
+                tpPrice: Number(intent.params.takeProfitPrice ?? intent.params.price),
+                tpOrderId: res.orderId ?? row.tpOrderId
+              })
+            }
+          }
+        }
+      }
+    } catch (e: any) {
+      const msg = e?.message || String(e)
+      if (this.lastError !== msg) {
+        this.lastError = msg
+        this.lastErrorSource = 'monitor'
+      }
+    } finally {
+      this.cycling = false
+      this.onChange()
+    }
+  }
+
   // ---------------- approvals ----------------
 
   /**
-   * Refresh an entry approval against the live book right before execution:
-   * - if the post-only limit would now cross the ask (price fell), re-price it to the current bid (never raises it);
-   * - always call Coinbase preview again and return the fresh preview so stale-order errors surface cleanly.
+   * Re-quote and, if a post-only BUY limit would cross the live ask, lower it to a non-crossing
+   * price below the ask (never raises it). Used before execution and on post-only race retries.
    */
-  private async refreshEntryForExecution(
-    intent: Intent
-  ): Promise<{ intent: Intent; preview: Record<string, any>; repriced: boolean }> {
+  private async repriceEntryForBook(intent: Intent, forceBelowBid = false): Promise<{ intent: Intent; repriced: boolean }> {
     const product = intent.product
     if (!product) throw new Error('missing product')
     const params = intent.params || {}
@@ -1212,7 +1442,7 @@ export class Bot {
     const priceInc = Number(prod?.price_increment) || 0.00000001
     const postOnly = params.postOnly !== false
     let newLimit = origLimit
-    if (postOnly && newLimit >= quote.ask) {
+    if (postOnly && (newLimit >= quote.ask || forceBelowBid)) {
       // BUY post-only must sit strictly below the ask; re-price only downward to the live bid.
       let candidate = floorToIncrement(quote.bid, priceInc)
       let guard = 0
@@ -1223,25 +1453,53 @@ export class Bot {
       if (candidate < newLimit) newLimit = candidate
     }
     const repriced = Math.abs(newLimit - origLimit) > 1e-12
-    const nextIntent: Intent = repriced
-      ? {
-          ...intent,
-          params: { ...params, limitPrice: newLimit, orderUsdc: baseSize * newLimit, sizeUsdc: baseSize * newLimit },
-          summary: `Buy ${baseSize} ${product.split('-')[0]} @ ${newLimit} (TP ${params.takeProfitPrice}, SL ${params.stopTriggerPrice})`
-        }
-      : intent
-    const previewParams: Record<string, any> = {
-      product_id: product,
-      side: 'BUY',
-      type: 'limit',
-      base_size: String(baseSize),
-      limit_price: String(newLimit),
-      post_only: postOnly,
-      attached_take_profit_price: String(params.takeProfitPrice),
-      attached_stop_loss_price: String(params.stopTriggerPrice)
+    if (!repriced) return { intent, repriced: false }
+    return {
+      intent: {
+        ...intent,
+        params: { ...params, limitPrice: newLimit, orderUsdc: baseSize * newLimit, sizeUsdc: baseSize * newLimit },
+        summary: `Buy ${baseSize} ${product.split('-')[0]} @ ${newLimit} (TP ${params.takeProfitPrice}, SL ${params.stopTriggerPrice})`
+      },
+      repriced: true
     }
-    const preview = await this.adapter.preview(previewParams)
-    return { intent: nextIntent, preview, repriced }
+  }
+
+  /**
+   * Refresh an entry against the live book right before preview/execution:
+   * - if the post-only limit would cross the ask (price fell), re-price it to the live bid (never raises it);
+   * - call Coinbase preview again, retrying with a fresh quote if the book crossed during the preview itself.
+   */
+  private async refreshEntryForExecution(
+    intent: Intent
+  ): Promise<{ intent: Intent; preview: Record<string, any>; repriced: boolean }> {
+    let cur = intent
+    let repriced = false
+    let lastErr: any = null
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const r = await this.repriceEntryForBook(cur, attempt > 0)
+      cur = r.intent
+      repriced = repriced || r.repriced
+      const product = cur.product!
+      const params = cur.params || {}
+      const previewParams: Record<string, any> = {
+        product_id: product,
+        side: 'BUY',
+        type: 'limit',
+        base_size: String(params.baseSize),
+        limit_price: String(params.limitPrice),
+        post_only: params.postOnly !== false,
+        attached_take_profit_price: String(params.takeProfitPrice),
+        attached_stop_loss_price: String(params.stopTriggerPrice)
+      }
+      try {
+        const preview = await this.adapter.preview(previewParams)
+        return { intent: cur, preview, repriced }
+      } catch (e: any) {
+        lastErr = e
+        if (!isPostOnlyCrossError(e?.message || String(e))) throw e
+      }
+    }
+    throw lastErr
   }
 
   async decideApproval(id: string, decision: 'approve' | 'deny', note?: string): Promise<{ ok: boolean; message: string }> {
@@ -1332,11 +1590,39 @@ export class Bot {
         return { ok: false, message: msg }
       }
     }
-    const res = await this.execution.execute(intent, {
+    let res = await this.execution.execute(intent, {
       fees: this.fees,
       paper: this.snapshot.paper,
       bestBid: this.snapshot.positions.find((p) => p.product === intent.product)?.mark ?? undefined
     })
+    // A post-only BUY can cross the ask between quote/preview and create (the book moves while the
+    // CLI spawns). Re-quote, lower the limit below the ask and retry the placement a couple times.
+    const isEntry = !this.snapshot.paper && (intent.kind === 'entry.new' || intent.kind === 'position.add')
+    for (let attempt = 1; isEntry && !res.ok && attempt <= 2 && isPostOnlyCrossError(res.message); attempt++) {
+      try {
+        const refreshed = await this.refreshEntryForExecution(intent)
+        intent = refreshed.intent
+        repriced = repriced || refreshed.repriced
+        this.db.updateApproval(id, { intent, preview: refreshed.preview })
+        if (refreshed.repriced) {
+          risk = this.risk.validate(intent, riskContext())
+          if (risk.decision === 'forbidden') {
+            const msg = risk.reasons.join('; ')
+            this.db.updateApproval(id, { status: 'failed', error: msg, decidedAt: new Date().toISOString() })
+            this.logDecision(null, 'approval.failed', `Failed: ${intent.summary || intent.reason} — ${msg}`, { approvalId: id, intent }, aScope)
+            this.onChange()
+            return { ok: false, message: msg }
+          }
+        }
+        res = await this.execution.execute(intent, {
+          fees: this.fees,
+          paper: this.snapshot.paper,
+          bestBid: this.snapshot.positions.find((p) => p.product === intent.product)?.mark ?? undefined
+        })
+      } catch (e: any) {
+        res = { ok: false, message: `post-only retry failed: ${e?.message || String(e)}` }
+      }
+    }
     if (!res.ok) {
       this.db.updateApproval(id, { status: 'failed', error: res.message, decidedAt: new Date().toISOString() })
       this.logDecision(null, 'approval.failed', `Failed: ${intent.summary || intent.reason} — ${res.message}`, { approvalId: id, intent }, aScope)

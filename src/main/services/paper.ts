@@ -127,6 +127,19 @@ export class PaperBroker {
         this.save()
         return { ok: true, message: `Paper filled BUY ${qty} ${product} @ ${price}`, orderId, paper: true }
       }
+      case 'protect.position': {
+        const product = intent.product!
+        const pos = this.state.positions[product]
+        if (!pos) return { ok: false, message: 'paper: no position to protect', paper: true }
+        const stop = Number(intent.params.stopPrice)
+        const tp = Number(intent.params.takeProfitPrice)
+        if (!(stop > 0) || !(tp > stop)) return { ok: false, message: 'paper: invalid protective bracket', paper: true }
+        pos.stopPrice = stop
+        pos.stopLimit = null
+        pos.tpPrice = tp
+        this.save()
+        return { ok: true, message: `Paper protective TP ${tp} / SL ${stop} restored`, paper: true }
+      }
       case 'stop.ratchet': {
         const product = intent.product!
         const pos = this.state.positions[product]

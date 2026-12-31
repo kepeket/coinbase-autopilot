@@ -35,7 +35,14 @@ let cliQueue: Promise<any> = Promise.resolve()
 export function runCli(args: string[], timeoutMs = 30000): Promise<any> {
   const execOnce = () =>
     new Promise((resolve, reject) => {
-      execFile(CLI, args, { maxBuffer: 32 * 1024 * 1024, timeout: timeoutMs }, (err, stdout, stderr) => {
+      // COINBASE_NO_HISTORY stops the CLI (CDP-key auth) from merging field values saved by the
+      // previous call of the same command into this one (e.g. a limit BUY's attached TP/SL/post_only
+      // leaking into a later bracket SELL or market exit).
+      execFile(
+        CLI,
+        args,
+        { maxBuffer: 32 * 1024 * 1024, timeout: timeoutMs, env: { ...process.env, COINBASE_NO_HISTORY: '1' } },
+        (err, stdout, stderr) => {
         if (err) {
           const out = String(stdout || '').trim()
           let msg = ''
@@ -59,7 +66,8 @@ export function runCli(args: string[], timeoutMs = 30000): Promise<any> {
         } catch {
           resolve(out)
         }
-      })
+        }
+      )
     })
   const next = cliQueue.then(execOnce, execOnce)
   cliQueue = next.then(
@@ -134,11 +142,35 @@ export interface Adapter {
   importKeyFile(path: string): Promise<any>
 }
 
+/**
+ * Parse `coinbase env live --status` output. Device-OAuth sessions print JSON with a `state`
+ * field; CDP API key profiles print plain `key: value` lines (`auth: cdp_key`, `key_id: …`) and
+ * exit 0 when credentials are present. Treat a present CDP key as an active connection.
+ */
+export function parseAuthStatus(raw: unknown): AuthStatus | null {
+  if (raw && typeof raw === 'object') {
+    const obj = raw as AuthStatus
+    return typeof obj.state === 'string' ? obj : null
+  }
+  if (typeof raw === 'string') {
+    const fields: Record<string, string> = {}
+    for (const line of raw.split(/\r?\n/)) {
+      const idx = line.indexOf(':')
+      if (idx <= 0) continue
+      fields[line.slice(0, idx).trim()] = line.slice(idx + 1).trim()
+    }
+    if (fields.auth === 'cdp_key') {
+      return { auth: 'cdp_key', state: 'active', key_id: fields.key_id || undefined }
+    }
+  }
+  return null
+}
+
 export class CoinbaseCliAdapter implements Adapter {
   async authStatus(): Promise<AuthStatus | null> {
     try {
       const r = await runCli(['env', 'live', '--status'], 10000)
-      return r && typeof r === 'object' ? (r as AuthStatus) : null
+      return parseAuthStatus(r)
     } catch {
       return null
     }

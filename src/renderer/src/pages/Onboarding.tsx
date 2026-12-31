@@ -76,10 +76,19 @@ export default function Onboarding({ state, refresh }: { state: DashboardState; 
 
           {auth?.state === 'active' ? (
             <div className="mt-4 space-y-2 rounded-xl border border-emerald-400/20 bg-emerald-500/[0.06] p-4 text-xs text-emerald-100/80">
-              <div className="flex items-center gap-2 font-medium text-emerald-300">
-                <ShieldCheck size={15} /> Connected via {auth.auth} — scopes granted
-              </div>
-              <div className="break-words font-mono text-[11px] text-emerald-200/70">{auth.granted_scope || '—'}</div>
+              {auth.auth === 'cdp_key' ? (
+                <div className="flex items-center gap-2 font-medium text-emerald-300">
+                  <ShieldCheck size={15} /> Connected via CDP API key
+                </div>
+              ) : (
+                <>
+                  <div className="flex items-center gap-2 font-medium text-emerald-300">
+                    <ShieldCheck size={15} /> Connected via {auth.auth} — scopes granted
+                  </div>
+                  <div className="break-words font-mono text-[11px] text-emerald-200/70">{auth.granted_scope || '—'}</div>
+                </>
+              )}
+              {auth.key_id ? <div className="break-words font-mono text-[11px] text-emerald-200/70">{auth.key_id}</div> : null}
             </div>
           ) : null}
 

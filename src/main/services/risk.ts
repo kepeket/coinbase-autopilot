@@ -121,6 +121,28 @@ export class RiskService {
           }
         }
       }
+      case 'protect.position': {
+        if (!product) return forbid('missing product')
+        const prod = ctx.products.get(product)
+        if (!prod) return forbid(`unknown product ${product}`)
+        const pos = ctx.positions.find((p) => p.product === product && p.qty > 0)
+        if (!pos) return forbid('no position')
+        const priceInc = Number(prod.price_increment)
+        const baseInc = Number(prod.base_increment)
+        const baseSize = Number(intent.params.baseSize)
+        const stopPrice = Number(intent.params.stopPrice)
+        const takeProfit = Number(intent.params.takeProfitPrice)
+        if (!(baseSize > 0) || !(stopPrice > 0) || !(takeProfit > stopPrice)) return forbid('invalid protective bracket params')
+        if (priceInc && (!aligned(stopPrice, priceInc) || !aligned(takeProfit, priceInc))) return forbid('price off increment')
+        if (baseInc && !aligned(baseSize, baseInc)) return forbid('size off increment')
+        if (baseSize > pos.qty + 1e-9) return forbid('protective size exceeds position')
+        if (pos.mark == null || !(pos.mark > 0)) return forbid('no mark price')
+        if (!(stopPrice < pos.mark)) return forbid('protective stop must be below mark')
+        if (!(takeProfit > pos.mark)) return forbid('protective take-profit must be above mark')
+        const p = policy({})
+        if (p.mode === 'forbidden') return { decision: 'forbidden', reasons: p.reasons }
+        return { decision: p.mode, reasons: p.reasons, previewParams: null }
+      }
       case 'stop.ratchet': {
         if (!product) return forbid('missing product')
         const prod = ctx.products.get(product)
@@ -139,7 +161,9 @@ export class RiskService {
         if (baseInc && !aligned(baseSize, baseInc)) return forbid('size off increment')
         if (baseSize > pos.qty + 1e-9) return forbid('stop size exceeds position')
         if (pos.mark === null || pos.mark === undefined) return forbid('no mark price')
-        const minStep = Math.max(priceInc, ceilToIncrement(pos.mark * caps.trailMinStepPct, priceInc))
+        const trailPct = Number(intent.meta?.trailing?.trailPct) || caps.trailPct
+        const minStepPct = Math.min(caps.trailMinStepPct, Math.max(0.0015, trailPct * 0.25))
+        const minStep = Math.max(priceInc, ceilToIncrement(pos.mark * minStepPct, priceInc))
         const p = policy({ currentStop: pos.stopPrice, newStop: stopPrice, mark: pos.mark, minStep })
         if (p.mode === 'forbidden') return { decision: 'forbidden', reasons: p.reasons }
         return {

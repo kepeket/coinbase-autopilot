@@ -54,6 +54,52 @@ export function entryRiskPerUnit(
   return Math.max(0, entry * (1 + fees.maker) - stopLimit * (1 - fees.taker))
 }
 
+export interface CostBasisFill {
+  side: string
+  price: number
+  size: number
+  commission?: number | null
+  time: string
+}
+
+/**
+ * Reconstruct the average cost basis of the CURRENT lot from chronological fills using the
+ * average-cost method (buy fees added to cost; sells reduce qty and cost proportionally so the
+ * per-unit average is unchanged). Old closed lots must not leak into a re-entered position.
+ * When `expectedQty` is given, returns null unless the reconstructed quantity matches it
+ * (e.g. pre-existing holdings with no buy history cannot be reconstructed reliably).
+ */
+export function averageCostBasis(fills: CostBasisFill[], expectedQty?: number): number | null {
+  const ordered = [...fills].sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0))
+  let qty = 0
+  let cost = 0
+  for (const f of ordered) {
+    const size = Number(f.size) || 0
+    const price = Number(f.price) || 0
+    if (!(size > 0) || !(price > 0)) continue
+    const side = String(f.side).toUpperCase()
+    if (side === 'BUY') {
+      qty += size
+      cost += size * price + (Number(f.commission) || 0)
+    } else if (side === 'SELL') {
+      if (!(qty > 0)) continue
+      const sold = Math.min(size, qty)
+      cost -= (cost * sold) / qty
+      qty -= sold
+      if (qty <= 1e-12) {
+        qty = 0
+        cost = 0
+      }
+    }
+  }
+  if (!(qty > 1e-12) || !(cost > 0)) return null
+  if (expectedQty != null) {
+    const tol = Math.max(1e-9, Math.abs(expectedQty) * 1e-6)
+    if (Math.abs(qty - expectedQty) > tol) return null
+  }
+  return cost / qty
+}
+
 /**
  * Risk weight between normal R:R positions and the high-risk equity bucket:
  * the bucket's total stop-loss risk (open + new) may not exceed the combined stop-loss risk

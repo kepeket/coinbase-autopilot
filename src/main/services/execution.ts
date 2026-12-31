@@ -28,6 +28,18 @@ export interface ExecContext {
 export class ExecutionService {
   constructor(private db: Db, private adapter: Adapter, private paper: PaperBroker) {}
 
+  /** Coinbase can briefly 404 a just-created order (eventual consistency); retry before giving up. */
+  private async lookupOrder(id: string, attempts = 4): Promise<OrderView | null> {
+    for (let i = 0; i < attempts; i++) {
+      try {
+        return normalizeOrder(await this.adapter.order(id))
+      } catch {
+        if (i < attempts - 1) await sleep(350)
+      }
+    }
+    return null
+  }
+
   private async cancelVerified(id: string): Promise<OrderView> {
     await this.adapter.cancel([id])
     let o = normalizeOrder(await this.adapter.order(id))
@@ -46,6 +58,8 @@ export class ExecutionService {
         case 'entry.new':
         case 'position.add':
           return await this.execEntry(intent)
+        case 'protect.position':
+          return await this.execProtect(intent)
         case 'stop.ratchet':
           return await this.execRatchet(intent)
         case 'tp.set':
@@ -76,9 +90,34 @@ export class ExecutionService {
     }
     const res = await this.adapter.create(params)
     if (!res?.order_id) throw new Error(`create returned no order_id: ${JSON.stringify(res).slice(0, 200)}`)
-    const o = normalizeOrder(await this.adapter.order(res.order_id))
+    const o = await this.lookupOrder(res.order_id)
+    if (!o) return { ok: true, message: `Entry order submitted (${res.order_id}) — confirmation pending`, orderId: res.order_id }
     this.db.saveOrder(o)
     return { ok: true, message: `Entry order ${o.status} (${res.order_id})`, orderId: res.order_id }
+  }
+
+  private async execProtect(intent: Intent): Promise<ExecResult> {
+    const product = intent.product!
+    const tp = Number(intent.params.takeProfitPrice)
+    const stop = Number(intent.params.stopPrice)
+    const baseSize = Number(intent.params.baseSize)
+    if (!(baseSize > 0) || !(stop > 0) || !(tp > stop)) return { ok: false, message: 'invalid protective bracket params' }
+    const params: Record<string, any> = {
+      product_id: product,
+      side: 'SELL',
+      type: 'bracket',
+      base_size: String(baseSize),
+      limit_price: String(tp),
+      stop_price: String(stop),
+      client_order_id: randomUUID()
+    }
+    const res = await this.adapter.create(params)
+    if (!res?.order_id) throw new Error(`protective bracket returned no order_id: ${JSON.stringify(res).slice(0, 200)}`)
+    const o = await this.lookupOrder(res.order_id)
+    if (!o) return { ok: true, message: `Protective bracket submitted (${res.order_id}) — confirmation pending`, orderId: res.order_id }
+    this.db.saveOrder(o)
+    if (o.status.toUpperCase() !== 'OPEN') return { ok: false, message: `protective bracket ${res.order_id} is ${o.status} (expected OPEN)`, orderId: res.order_id }
+    return { ok: true, message: `Protective bracket TP ${tp} / SL ${stop} OPEN (${res.order_id})`, orderId: res.order_id }
   }
 
   private async execRatchet(intent: Intent): Promise<ExecResult> {
@@ -120,9 +159,48 @@ export class ExecutionService {
         client_order_id: randomUUID()
       }
     }
-    const res = await this.adapter.create(params)
+    let res: any
+    try {
+      res = await this.adapter.create(params)
+    } catch (e: any) {
+      // Never leave the position unprotected after cancelling its old exit orders: try to restore them.
+      let restoreMsg = 'previous protection could NOT be restored'
+      try {
+        const restore: Record<string, any> = isBracket
+          ? {
+              product_id: product,
+              side: 'SELL',
+              type: 'bracket',
+              base_size: String(cur.baseSize || intent.params.baseSize),
+              limit_price: String(cur.limitPrice),
+              stop_price: String(cur.stopPrice),
+              client_order_id: randomUUID()
+            }
+          : {
+              product_id: product,
+              side: 'SELL',
+              type: 'stop_limit',
+              base_size: String(cur.baseSize || intent.params.baseSize),
+              limit_price: String(cur.limitPrice),
+              stop_price: String(cur.stopPrice),
+              stop_direction: 'down',
+              client_order_id: randomUUID()
+            }
+        if (cur.baseSize > 0 && cur.limitPrice != null && cur.stopPrice != null) {
+          const restored = await this.adapter.create(restore)
+          if (restored?.order_id) {
+            this.db.saveOrder(normalizeOrder(await this.adapter.order(restored.order_id)))
+            restoreMsg = `previous protection restored (${restored.order_id})`
+          }
+        }
+      } catch {
+        /* keep restoreMsg */
+      }
+      throw new Error(`${e?.message || String(e)} — ${restoreMsg}`)
+    }
     if (!res?.order_id) throw new Error(`replacement create returned no order_id: ${JSON.stringify(res).slice(0, 200)}`)
-    const o = normalizeOrder(await this.adapter.order(res.order_id))
+    const o = await this.lookupOrder(res.order_id)
+    if (!o) return { ok: true, message: `Stop raised to ${intent.params.stopPrice} (order ${res.order_id}; confirmation pending)`, orderId: res.order_id }
     this.db.saveOrder(o)
     if (o.status.toUpperCase() !== 'OPEN') return { ok: false, message: `replacement ${res.order_id} is ${o.status} (expected OPEN)`, orderId: res.order_id }
     const note = isBracket
@@ -159,7 +237,8 @@ export class ExecutionService {
       }
       const res = await this.adapter.create(params)
       if (!res?.order_id) throw new Error(`replacement create returned no order_id: ${JSON.stringify(res).slice(0, 200)}`)
-      const o = normalizeOrder(await this.adapter.order(res.order_id))
+      const o = await this.lookupOrder(res.order_id)
+      if (!o) return { ok: true, message: `Take-profit raised to ${newTp} (order ${res.order_id}; confirmation pending)`, orderId: res.order_id }
       this.db.saveOrder(o)
       if (o.status.toUpperCase() !== 'OPEN') return { ok: false, message: `replacement ${res.order_id} is ${o.status} (expected OPEN)`, orderId: res.order_id }
       return { ok: true, message: `Take-profit raised to ${newTp} (stop kept at ${bracket.stopPrice}), order ${res.order_id}`, orderId: res.order_id }
@@ -185,7 +264,8 @@ export class ExecutionService {
     }
     const res = await this.adapter.create(params)
     if (!res?.order_id) throw new Error(`replacement create returned no order_id: ${JSON.stringify(res).slice(0, 200)}`)
-    const o = normalizeOrder(await this.adapter.order(res.order_id))
+    const o = await this.lookupOrder(res.order_id)
+    if (!o) return { ok: true, message: `Take-profit raised to ${newTp} (order ${res.order_id}; confirmation pending)`, orderId: res.order_id }
     this.db.saveOrder(o)
     if (o.status.toUpperCase() !== 'OPEN') return { ok: false, message: `replacement ${res.order_id} is ${o.status} (expected OPEN)`, orderId: res.order_id }
     return { ok: true, message: `Take-profit raised to ${newTp}, order ${res.order_id}`, orderId: res.order_id }
@@ -211,7 +291,8 @@ export class ExecutionService {
     }
     const res = await this.adapter.create(params)
     if (!res?.order_id) throw new Error(`sell returned no order_id: ${JSON.stringify(res).slice(0, 200)}`)
-    const o = normalizeOrder(await this.adapter.order(res.order_id))
+    const o = await this.lookupOrder(res.order_id)
+    if (!o) return { ok: true, message: `Exit order submitted (${res.order_id}) — confirmation pending`, orderId: res.order_id }
     this.db.saveOrder(o)
     return { ok: true, message: `Exit order ${o.status} (${res.order_id})`, orderId: res.order_id }
   }

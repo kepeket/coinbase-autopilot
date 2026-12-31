@@ -6,6 +6,7 @@ export const DEFAULT_POLICY_MATRIX: Record<ActionKind, PolicyMode> = {
   'position.add': 'approval',
   'tp.set': 'auto',
   'stop.ratchet': 'auto',
+  'protect.position': 'auto',
   'stop.widen': 'forbidden',
   'exit.market': 'approval',
   'exit.toUsdc': 'auto',
@@ -35,9 +36,12 @@ export function createDefaultPolicy(): Policy {
       trailAtrMult: 1.5,
       trailMinPct: 0.02,
       trailMaxPct: 0.05,
+      swingTrailMult: 1.5,
+      swingTrailMinPct: 0.01,
+      swingTrailMaxPct: 0.02,
       trailPct: 0.08,
       trailMinStepPct: 0.005,
-      trailThrottleSec: 60,
+      trailThrottleSec: 30,
       limitGapPct: 0.015
     },
     overdrive: { trailFactor: 0.5, sizeFactor: 0.5, floorEnabled: true, floorCushionPct: 0.0025 }

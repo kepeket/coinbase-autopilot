@@ -7,6 +7,7 @@ export const ACTION_KINDS = [
   'position.add',
   'tp.set',
   'stop.ratchet',
+  'protect.position',
   'stop.widen',
   'exit.market',
   'exit.toUsdc',
@@ -20,6 +21,7 @@ export const ACTION_LABELS: Record<ActionKind, string> = {
   'position.add': 'Add to position',
   'tp.set': 'Set / raise take-profit',
   'stop.ratchet': 'Ratchet stop up',
+  'protect.position': 'Restore protective TP/SL',
   'stop.widen': 'Widen / lower stop',
   'exit.market': 'Market exit',
   'exit.toUsdc': 'Protective exit to USDC',
@@ -54,6 +56,10 @@ export interface PolicyCaps {
   trailAtrMult: number
   trailMinPct: number
   trailMaxPct: number
+  /** Intraday swing trail: avg |30s move|% × multiplier, clamped to swingTrailMin..Max (tighter of ATR/swing). */
+  swingTrailMult: number
+  swingTrailMinPct: number
+  swingTrailMaxPct: number
   /** Fixed trailing stop fallback used only when ATR(1h) is unavailable. */
   trailPct: number
   trailMinStepPct: number
@@ -107,6 +113,7 @@ export interface AuthStatus {
   state: string
   granted_scope?: string
   expires_at?: number
+  key_id?: string
 }
 
 export interface ProductInfo {

@@ -49,6 +49,13 @@ export function evaluatePolicy(
       }
       break
     }
+    case 'protect.position': {
+      const stop = Number(intent.params.stopPrice)
+      const tp = Number(intent.params.takeProfitPrice)
+      guard(stop > 0, 'protective stop must be positive')
+      guard(tp > stop, 'protective take-profit must be above stop')
+      break
+    }
     case 'stop.widen': {
       mode = matrix['stop.widen'] === 'auto' ? 'approval' : matrix['stop.widen']
       reasons.push('widening a stop always needs explicit approval')

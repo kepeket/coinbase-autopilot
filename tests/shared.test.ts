@@ -6,15 +6,77 @@ import { createDefaultSettings, createDefaultPolicy, mergeSettings } from '../sr
 import { evaluatePolicy } from '../src/shared/policy'
 import { sanitizeSettingsPatch } from '../src/main/services/llm'
 import { Db } from '../src/main/db'
-import { normalizeOrder } from '../src/main/coinbase/adapter'
-import { dayDisplayStatus, isProtectiveFloorBreached } from '../src/shared/day'
-import { entryRiskPerUnit, isDustPosition } from '../src/shared/positions'
+import { normalizeOrder, parseAuthStatus } from '../src/main/coinbase/adapter'
+import { isPostOnlyCrossError } from '../src/main/bot'
+import { dayDisplayStatus, dayResultTone, isProtectiveFloorBreached } from '../src/shared/day'
+import { averageCostBasis, entryRiskPerUnit, isDustPosition } from '../src/shared/positions'
 import { StrategyEngine } from '../src/main/services/strategy'
 import { RiskService } from '../src/main/services/risk'
 import type { Candidate, DayState, PositionView, ProductInfo, Settings } from '../src/shared/types'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+
+describe('cost basis reconstruction', () => {
+  it('ignores closed lots when a token is bought again', () => {
+    const fills = [
+      { side: 'BUY', price: 0.07, size: 1000, commission: 0.1, time: '2026-12-30T10:00:00Z' },
+      { side: 'SELL', price: 0.075, size: 1000, commission: 0.1, time: '2026-12-30T12:00:00Z' },
+      { side: 'BUY', price: 0.08, size: 500, commission: 0.2, time: '2026-12-31T08:00:00Z' }
+    ]
+    const avg = averageCostBasis(fills, 500)
+    expect(avg).toBeCloseTo((500 * 0.08 + 0.2) / 500, 10)
+  })
+  it('reduces cost proportionally on partial sells and adds buy fees', () => {
+    const fills = [
+      { side: 'BUY', price: 1, size: 100, commission: 1, time: '2026-12-30T10:00:00Z' },
+      { side: 'SELL', price: 1.2, size: 50, commission: 1, time: '2026-12-30T11:00:00Z' },
+      { side: 'BUY', price: 2, size: 50, commission: 2, time: '2026-12-30T12:00:00Z' }
+    ]
+    expect(averageCostBasis(fills, 100)).toBeCloseTo(1.525, 10)
+  })
+  it('returns null when fills do not reconcile with the current quantity', () => {
+    const fills = [{ side: 'SELL', price: 1, size: 10, commission: 0, time: '2026-12-30T10:00:00Z' }]
+    expect(averageCostBasis(fills, 5)).toBeNull()
+  })
+})
+
+describe('post-only crossing detection', () => {
+  it('matches Coinbase post-only price rejections only', () => {
+    const msg =
+      'order rejected: preview invalid limit price post only: post_only limit orders are rejected when the price would execute immediately (a BUY at or above the best ask, a SELL at or below the best bid). Current best bid 4.9096, best ask 4.9122'
+    expect(isPostOnlyCrossError(msg)).toBe(true)
+    expect(isPostOnlyCrossError('insufficient balance')).toBe(false)
+    expect(isPostOnlyCrossError('post_only rejected: insufficient balance')).toBe(false)
+  })
+})
+
+describe('daily result tone', () => {
+  const target = 10
+  it('gold at/above target, green above +0.5% of target, neutral inside ±0.5%, red below -0.5%', () => {
+    expect(dayResultTone({ pnlNet: 10, goalUsdc: target })).toBe('gold')
+    expect(dayResultTone({ pnlNet: 25, goalUsdc: target })).toBe('gold')
+    expect(dayResultTone({ pnlNet: 9.99, goalUsdc: target })).toBe('green')
+    expect(dayResultTone({ pnlNet: 0.06, goalUsdc: target })).toBe('green')
+    expect(dayResultTone({ pnlNet: 0.04, goalUsdc: target })).toBe('neutral')
+    expect(dayResultTone({ pnlNet: -0.04, goalUsdc: target })).toBe('neutral')
+    expect(dayResultTone({ pnlNet: -0.06, goalUsdc: target })).toBe('red')
+    expect(dayResultTone({ pnlNet: -5, goalUsdc: target })).toBe('red')
+  })
+})
+
+describe('Coinbase CLI auth status', () => {
+  it('treats CDP API key profiles as connected', () => {
+    const raw = 'env: live\nbrokerage_api: https://api.coinbase.com\nagent_api: https://agents.coinbase.com/api\nauth: cdp_key\nkey_id: organiza…c8b5\n'
+    expect(parseAuthStatus(raw)).toEqual({ auth: 'cdp_key', state: 'active', key_id: 'organiza…c8b5' })
+  })
+  it('keeps device OAuth JSON status and rejects non-active/empty', () => {
+    expect(parseAuthStatus({ auth: 'oauth', state: 'active', granted_scope: 'x' })).toEqual({ auth: 'oauth', state: 'active', granted_scope: 'x' })
+    expect(parseAuthStatus({ auth: 'oauth', state: 'logged_out' })?.state).toBe('logged_out')
+    expect(parseAuthStatus('Environment "live" has no stored credentials.')).toBeNull()
+    expect(parseAuthStatus(null)).toBeNull()
+  })
+})
 
 describe('money increments', () => {
   it('rounds to price increments', () => {
@@ -577,8 +639,63 @@ describe('dust positions', () => {
     }
     const withDust = strategy.build({ ...base, positions: [dust] })
     expect(withDust.intents.map((i) => `${i.kind}:${i.product}`)).toContain('entry.new:HOME-USDC')
+    expect(withDust.intents.filter((i) => i.kind === 'protect.position')).toHaveLength(0)
     const withReal = strategy.build({ ...base, positions: [real] })
-    expect(withReal.intents.filter((i) => i.product === 'HOME-USDC')).toHaveLength(0)
+    expect(withReal.intents.filter((i) => i.kind === 'entry.new' && i.product === 'HOME-USDC')).toHaveLength(0)
+  })
+
+  it('adaptive swing trail tightens the stop from the average 30s swing', () => {
+    const strategy = new StrategyEngine()
+    const withStop = {
+      ...real,
+      mark: 0.01595,
+      stopPrice: 0.014,
+      stopLimit: 0.0138,
+      tpPrice: 0.02,
+      trailing: { hwm: 0.016, lastMoveAt: 0 }
+    } as PositionView
+    const intents = strategy.build({
+      settings: cappedSettings,
+      fees,
+      day,
+      openOrders: [],
+      candidates: [candidate],
+      usdcAvailable: 100,
+      equity: 200,
+      products,
+      pendingKeys: new Set<string>(),
+      swingPctByProduct: { 'HOME-USDC': 1.0 },
+      now: Date.now() + 60_000,
+      positions: [withStop]
+    }).intents
+    const ratchet = intents.find((i) => i.kind === 'stop.ratchet')
+    expect(ratchet).toBeDefined()
+    expect(ratchet!.reason).toContain('swing 1.00%/30s ×1.5')
+    // Trail = 1.5 × 1.0% = 1.5% (within 1%–2%); stop = floor(0.016 × 0.985) = 0.01576.
+    expect(Number(ratchet!.params.stopPrice)).toBe(0.01576)
+  })
+
+  it('strategy restores protection for an unprotected real position', () => {
+    const strategy = new StrategyEngine()
+    const unprotected = { ...real, stopPrice: null, stopLimit: null, tpPrice: null }
+    const intents = strategy.build({
+      settings: cappedSettings,
+      fees,
+      day,
+      openOrders: [],
+      candidates: [candidate],
+      usdcAvailable: 100,
+      equity: 200,
+      products,
+      pendingKeys: new Set<string>(),
+      now: Date.now(),
+      positions: [unprotected]
+    }).intents
+    const protect = intents.find((i) => i.kind === 'protect.position')
+    expect(protect).toBeDefined()
+    expect(protect!.product).toBe('HOME-USDC')
+    expect(Number(protect!.params.stopPrice)).toBeLessThan(real.mark!)
+    expect(Number(protect!.params.takeProfitPrice)).toBeGreaterThan(real.mark!)
   })
 
   it('risk allows entry.new over dust (and adding to dust) but still blocks a real holding', () => {

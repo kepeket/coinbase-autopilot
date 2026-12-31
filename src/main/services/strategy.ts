@@ -19,6 +19,10 @@ export interface StrategyInput {
   cooldownUntil?: number
   /** overall market risk-off (e.g. BTC below 1h EMA50): new entries paused */
   marketRiskOff?: boolean
+  /** average absolute 30s mark move in % per product (from the monitor tick sampler) */
+  swingPctByProduct?: Record<string, number>
+  /** fast monitor pass: only restore protection / ratchet stops / trail TPs, never open entries */
+  positionsOnly?: boolean
   now: number
 }
 
@@ -46,6 +50,10 @@ export class StrategyEngine {
 
     if (settings.killSwitch) {
       return { intents, trailing, overdrive, breaker: false, floorBreach: false }
+    }
+    // Fast monitor pass never handles protective exits; the monitor calls runCycle() on a breach.
+    if (input.positionsOnly && (breaker || floorBreach)) {
+      return { intents, trailing, overdrive, breaker, floorBreach }
     }
 
     // 1. Protective exits: daily loss breaker or overdrive equity floor breach
@@ -76,21 +84,55 @@ export class StrategyEngine {
       return { intents, trailing, overdrive, breaker, floorBreach }
     }
 
-    // 2. Position management — ratchet trailing stops up
+    // 2. Position management — restore missing protection, then ratchet trailing stops up
     for (const p of positions) {
-      if (!(p.qty > 0) || p.mark === null || p.stopPrice === null || p.stopPrice === undefined) continue
+      if (!(p.qty > 0) || p.mark === null || p.mark === undefined) continue
       const prod = products.get(p.product)
       if (!prod) continue
+      if (isDustPosition(p, prod)) continue
       const priceInc = prod.price_increment || '0.000001'
       const baseInc = prod.base_increment || '1'
+      if (p.stopPrice === null || p.stopPrice === undefined) {
+        // Self-heal: a position with no protective SELL orders (e.g. a failed bracket replacement)
+        // must get a fresh TP/SL bracket instead of sitting unprotected.
+        const hasSell = openOrders.some((o) => o.productId === p.product && o.side === 'SELL' && o.status === 'OPEN')
+        if (hasSell) continue
+        const c = candidateByProduct.get(p.product)
+        let stop = c?.proposal.stop ? floorToIncrement(c.proposal.stop, priceInc) : 0
+        let tp = c?.proposal.takeProfit ? ceilToIncrement(c.proposal.takeProfit, priceInc) : 0
+        if (!(stop > 0) || !(stop < p.mark)) stop = floorToIncrement(p.mark * (1 - caps.trailPct), priceInc)
+        if (!(tp > p.mark)) tp = ceilToIncrement(p.mark * (1 + Math.max(0.03, caps.tpTrailPct)), priceInc)
+        const baseSize = Number((Math.floor(p.qty / Number(baseInc) + 1e-9) * Number(baseInc)).toFixed(10))
+        if (!(baseSize > 0) || !(stop > 0) || !(tp > stop)) continue
+        intents.push({
+          kind: 'protect.position',
+          product: p.product,
+          params: { baseSize, stopPrice: stop, takeProfitPrice: tp },
+          reason: 'Position has no protective TP/SL order — restoring bracket',
+          summary: `Restore TP/SL for ${p.product}: TP ${tp}, stop ${stop}`,
+          meta: { previousStop: p.stopPrice ?? null, previousTp: p.tpPrice ?? null }
+        })
+        continue
+      }
       const prev = p.trailing
-      const atrPct = candidateByProduct.get(p.product)?.metrics.atrPct1h
+      const c = candidateByProduct.get(p.product)
+      const atrPct = c?.metrics.atrPct1h
       const trailFactor = overdrive ? settings.policy.overdrive.trailFactor : 1
       const atrTrail =
         atrPct != null && Number.isFinite(atrPct) && atrPct > 0
           ? Math.min(caps.trailMaxPct, Math.max(caps.trailMinPct, (atrPct / 100) * caps.trailAtrMult))
           : null
-      const trailPct = Math.max(0.005, (atrTrail ?? caps.trailPct) * trailFactor)
+      const swingPct = input.swingPctByProduct?.[p.product]
+      let swingTrail: number | null = null
+      if (swingPct != null && Number.isFinite(swingPct) && swingPct > 0) {
+        // Keep the stop outside the spread noise, then scale the observed 30s swing (pct → fraction).
+        const spreadFloor = c?.spreadBps ? (c.spreadBps / 10000) * 2 : 0
+        const swingMin = Math.max(caps.swingTrailMinPct, spreadFloor)
+        swingTrail = Math.min(caps.swingTrailMaxPct, Math.max(swingMin, (swingPct / 100) * caps.swingTrailMult))
+      }
+      // Tighten the ATR trail with the short-term swing trail when the monitor sampler has data.
+      const baseTrail = swingTrail != null ? Math.min(atrTrail ?? caps.trailPct, swingTrail) : (atrTrail ?? caps.trailPct)
+      const trailPct = Math.max(0.003, baseTrail * trailFactor)
       const hwm = Math.max(prev?.hwm ?? 0, p.mark)
       trailing[p.product] = { hwm, trailPct, lastMoveAt: prev?.lastMoveAt }
 
@@ -117,10 +159,13 @@ export class StrategyEngine {
         const breakEven = targetPriceForNet(p.avgEntry, 0, fees.maker, fees.taker, priceInc)
         desiredStop = Math.max(desiredStop, breakEven)
       }
-      const minStep = Math.max(Number(priceInc), ceilToIncrement(p.mark * caps.trailMinStepPct, priceInc))
+      // With a tight swing trail, a fixed 0.5% minimum step would leave the stop lagging badly;
+      // cap the step at 25% of the trail width (never below the configured percent).
+      const minStepPct = Math.min(caps.trailMinStepPct, Math.max(0.0015, trailPct * 0.25))
+      const minStep = Math.max(Number(priceInc), ceilToIncrement(p.mark * minStepPct, priceInc))
       const throttled = input.now - (prev?.lastMoveAt ?? 0) >= caps.trailThrottleSec * 1000
       if (!throttled) continue
-      if (!(desiredStop >= p.stopPrice + minStep && desiredStop < p.mark)) continue
+      if (!(desiredStop > 0 && desiredStop >= p.stopPrice + minStep && desiredStop < p.mark)) continue
 
       const limit = floorToIncrement(desiredStop * (1 - caps.limitGapPct), priceInc)
       const stopOrder = openOrders.find((o) => o.orderId === p.stopOrderId)
@@ -129,12 +174,11 @@ export class StrategyEngine {
         baseSize = Number((Math.floor(p.qty / Number(baseInc) + 1e-9) * Number(baseInc)).toFixed(10))
       }
       if (!(baseSize > 0) || !(limit > 0)) continue
-      const trailDetail =
-        atrTrail != null
-          ? ` (${caps.trailAtrMult}× ATR1h ${atrPct!.toFixed(2)}%${overdrive ? `, overdrive ×${trailFactor}` : ''})`
-          : overdrive
-            ? ` (fallback, overdrive ×${trailFactor})`
-            : ''
+      const trailBits: string[] = []
+      if (atrTrail != null) trailBits.push(`${caps.trailAtrMult}× ATR1h ${atrPct!.toFixed(2)}%`)
+      if (swingTrail != null && swingPct != null) trailBits.push(`swing ${swingPct.toFixed(2)}%/30s ×${caps.swingTrailMult}`)
+      if (overdrive) trailBits.push(`overdrive ×${trailFactor}`)
+      const trailDetail = trailBits.length ? ` (${trailBits.join(', ')})` : ''
       intents.push({
         kind: 'stop.ratchet',
         product: p.product,
@@ -144,6 +188,8 @@ export class StrategyEngine {
         meta: { trailing: trailing[p.product], previousStop: p.stopPrice }
       })
     }
+
+    if (input.positionsOnly) return { intents, trailing, overdrive, breaker, floorBreach }
 
     // 3. New entries — at most one per cycle, best candidate first.
     // Only tradable, non-stable positions count toward the position cap (untradable holdings

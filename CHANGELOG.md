@@ -3,6 +3,59 @@
 All notable changes to **Autopilot — Coinbase Trader** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses semantic versioning.
 
+## [0.9.16] — 2026-12-31
+
+### Changed
+- **Daily results coloring:** day tiles and the day list now use a result-tone scale based on the day's target: **gold** at/above target, **green** at least +0.5% of target (but below target), **red** below −0.5% of target, and neutral slate inside the ±0.5% noise band. Today's in-progress tile keeps its ring. Legend updated.
+- Includes the full 0.9.8–0.9.15 fixes: CDP-key reconnect, post-only entry race retries, cost-basis rebuild, CLI history leakage fix, self-healing protective brackets, 30s position maintenance, adaptive swing trail (1.5×, 1–2%), tight-step risk validation, and order-lookup race retry.
+
+## [0.9.15] — 2026-12-31
+
+### Changed
+- **Swing trail retuned from the last-6h replay:** `swingTrailMult = 1.5`, `swingTrailMinPct = 1.0%` (was 0.5%), `swingTrailMaxPct = 2.0%` (was 3%). One-time migration `swing_trail_v2` applies these to existing installs; defaults updated for new ones. The 0.5% floor was whipsawing on normal 30s noise; 1% was the stable optimum in the replay.
+
+## [0.9.14] — 2026-12-31
+
+### Fixed
+- **Tight ratchet step validation:** `RiskService` still enforced the old fixed 0.5% minimum stop step, so tight swing-trail ratchets (smaller incremental moves) were rejected as `stop move smaller than minimum step`. Risk validation now uses the same 25%-of-trail-width step as the strategy (via the intent's trailPct).
+- **Order lookup race after create:** Coinbase can briefly 404 a just-created order; the bot treated the whole entry/exit as failed even though the order existed and filled. Order lookups now retry (4×350ms) and, if still pending, report success with "confirmation pending" instead of a false failure.
+
+## [0.9.13] — 2026-12-31
+
+### Added
+- **30-second position maintenance:** when the monitor tick (_30s) reconciles, it now restores missing protection, ratchets trailing stops and trails take-profits immediately (positions only — entries/scans still run on the 5-min cycle). Previously stop ratchets only ran on the 5-min cycle.
+- **Adaptive swing trail:** the monitor records one mark sample per held product per tick and computes the average absolute 30s move over the last ~10 min (normalized by sample spacing). The live trail is tightened to `swingTrailMult × avg30sSwing` clamped to `swingTrailMinPct..swingTrailMaxPct` (defaults 1.5×, 0.5%–3%, never inside 2× the spread), taking the tighter of the ATR trail and the swing trail. Example: average 0.5% giveback in 30s → 0.75% trail window.
+- **Finer ratchet step under a tight trail:** the minimum stop step is capped at 25% of the trail width (instead of a fixed 0.5% step that left tight trails lagging). Default ratchet throttle lowered from 60s to 30s; stored high-water marks reset once so the new trail starts from current marks.
+
+## [0.9.12] — 2026-12-31
+
+### Fixed
+- **Coinbase CLI request-history leakage (root cause of failed ratchets / exits with CDP keys):** with CDP API-key auth, the `coinbase` CLI automatically merges saved field values from the previous call of the same command (`orders create`/`orders preview`). A limit BUY's `post_only=true`, `attached_take_profit_price` and `attached_stop_loss_price` were silently injected into later bracket SELL ratchets (and market exits), making Coinbase reject them (`attached_take_profit_price/attached_stop_loss_price cannot be combined with type=bracket`). ALL CLI calls now run with `COINBASE_NO_HISTORY=1`, and the stored CLI history was cleared.
+- **Self-healing protection:** if a position ends up with no protective SELL order (e.g. a failed bracket replacement after the old one was cancelled), the strategy now emits an auto `protect.position` bracket with the candidate's stop/take-profit (or a trail/3% fallback). New action kind is in the policy matrix (auto by default) and paper mode.
+- **Bracket replacement rollback:** if creating a replacement bracket/stop fails after cancelling the old order, execution attempts to restore the previous protective order and reports whether it succeeded.
+- **Activity:** auto-executed entries (high-vol sleeve) now have an explicit `AUTO (high-vol sleeve):` prefix in their logged summary.
+
+## [0.9.11] — 2026-12-31
+
+### Fixed
+- **Cost basis for re-entered tokens:** average entry price used to average every historical BUY fill for a product and ignore SELLs. After a full exit and re-entry (e.g. STRK, ZEC), the positions page blended old closed lots into the new position, showing a much lower average entry and inflated unrealized P&L (e.g. STRK showed +13 USDC instead of about −3.9). Cost basis is now rebuilt from chronological fills using the average-cost method (buys add fees; sells reduce qty/cost proportionally), and only when the reconstructed quantity reconciles with the live holding. Existing stored averages are cleared once (`cost_basis_v2`) and recomputed on the next reconcile; holdings with no tracked buy history (pre-existing balances) show "—" instead of a fabricated average.
+
+## [0.9.10] — 2026-12-31
+
+### Fixed
+- **Stale post-only previews on approval requests:** when the book moved between the candidate scan (limit = bid) and the preview call, the approval was created with a failed preview (`invalid limit price post only`). Approvals now re-quote, lower the entry limit to the live bid, re-validate risk, and re-preview in a bounded loop before the approval is presented.
+- **Preview retries:** the pre-execution refresh retries with a fresh quote if the ask moves during the preview itself (up to 3 attempts), lowering to the bid for a cushion instead of sitting one tick below the ask.
+
+## [0.9.9] — 2026-12-31
+
+### Fixed
+- **Post-only entry race:** a post-only BUY limit could cross the ask between the pre-execution quote/preview and `orders create` (the book moved while the CLI spawned), failing the approved order with `invalid limit price post only`. The bot now detects that rejection, re-quotes, lowers the limit below the ask (never raises it), re-validates risk and retries placement up to twice, for both manual approvals and auto-executed entries.
+
+## [0.9.8] — 2026-12-31
+
+### Fixed
+- **Reconnect with CDP API key profiles:** `coinbase env live --status` prints plain `key: value` lines (`auth: cdp_key`, `key_id: …`) instead of JSON for CDP API key credentials, so the app treated a valid key connection as disconnected and stayed on the Connect Coinbase screen. Auth status parsing now recognizes CDP key profiles as active and shows the key id on the onboarding card.
+
 ## [0.9.7] — 2026-12-30
 
 ### Fixed
