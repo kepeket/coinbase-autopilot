@@ -6,6 +6,7 @@ import { CoinbaseCliAdapter } from './coinbase/adapter'
 import { Bot } from './bot'
 import { registerIpc } from './ipc'
 import { Updater } from './updater'
+import { TrayController } from './tray'
 import { CompanionManager } from './companion/manager'
 import type { SecretCodec } from './companion/push'
 import type { ApprovalView, UpdateInfo } from '../shared/types'
@@ -49,7 +50,10 @@ let db: Db | null = null
 let bot: Bot | null = null
 let updater: Updater | null = null
 let companion: CompanionManager | null = null
+let trayController: TrayController | null = null
 let notifyTimer: NodeJS.Timeout | null = null
+let pendingNav: 'approvals' | null = null
+let dockHidden = false
 /** IDs of pending approvals already seen (seeded at startup so old pending items don't notify). */
 let seenApprovalIds: string[] | null = null
 
@@ -115,6 +119,7 @@ function syncApprovalAttention(): void {
 function notifyRenderer(): void {
   syncApprovalAttention()
   companion?.notifyChange()
+  trayController?.refresh()
   if (notifyTimer) return
   notifyTimer = setTimeout(() => {
     notifyTimer = null
@@ -191,6 +196,62 @@ function createWindow(): void {
   mainWindow.on('closed', () => {
     mainWindow = null
   })
+
+  if (pendingNav) {
+    const nav = pendingNav
+    pendingNav = null
+    mainWindow.webContents.once('did-finish-load', () => {
+      if (mainWindow && !mainWindow.isDestroyed() && nav === 'approvals') {
+        mainWindow.webContents.send('navigate:approvals')
+      }
+    })
+  }
+}
+
+/** Show/focus the main window (recreating it if closed), optionally jumping to a page. */
+function showMainWindow(nav?: 'approvals'): void {
+  trayController?.hidePopup()
+  if (dockHidden && process.platform === 'darwin' && app.dock) {
+    try {
+      app.dock.show()
+    } catch {
+      /* ignore */
+    }
+    dockHidden = false
+  }
+  if (nav) pendingNav = nav
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createWindow()
+    return
+  }
+  if (mainWindow.isMinimized()) mainWindow.restore()
+  mainWindow.show()
+  mainWindow.focus()
+  if (nav === 'approvals') {
+    mainWindow.webContents.send('navigate:approvals')
+    pendingNav = null
+  }
+}
+
+function getLoginItem(): { openAtLogin: boolean; available: boolean } {
+  if (!app.isPackaged) return { openAtLogin: false, available: false }
+  try {
+    return { openAtLogin: app.getLoginItemSettings().openAtLogin, available: true }
+  } catch {
+    return { openAtLogin: false, available: false }
+  }
+}
+
+function setLoginItem(enabled: boolean): { ok: boolean; openAtLogin: boolean; message?: string } {
+  if (!app.isPackaged) {
+    return { ok: false, openAtLogin: false, message: 'Start at login is only available in the installed app.' }
+  }
+  try {
+    app.setLoginItemSettings({ openAtLogin: enabled })
+    return { ok: true, openAtLogin: getLoginItem().openAtLogin }
+  } catch (e: any) {
+    return { ok: false, openAtLogin: getLoginItem().openAtLogin, message: e?.message || String(e) }
+  }
 }
 
 const gotLock = app.requestSingleInstanceLock()
@@ -198,10 +259,7 @@ if (!gotLock) {
   app.quit()
 } else {
   app.on('second-instance', () => {
-    if (mainWindow) {
-      if (mainWindow.isMinimized()) mainWindow.restore()
-      mainWindow.focus()
-    }
+    showMainWindow()
   })
 
   app.whenReady().then(() => {
@@ -274,9 +332,46 @@ if (!gotLock) {
         app.quit()
       },
       learningsDir: join(userDataDir, 'learnings'),
-      strategiesDir: join(userDataDir, 'strategies')
+      strategiesDir: join(userDataDir, 'strategies'),
+      showMain: (nav) => showMainWindow(nav),
+      hideTrayPopup: () => trayController?.hidePopup(),
+      getLoginItem,
+      setLoginItem
     })
-    createWindow()
+
+    // Menu-bar (tray) usage: icon + today P&L title; left-click popup; right-click menu.
+    trayController = new TrayController({
+      bot,
+      showMain: (nav) => showMainWindow(nav),
+      getLoginItem: () => getLoginItem().openAtLogin,
+      setLoginItem: (enabled) => {
+        setLoginItem(enabled)
+        trayController?.refresh()
+      },
+      quit: () => app.quit()
+    })
+    trayController.start()
+
+    // Launched at login → stay in the menu bar without opening a window (dock hidden until opened).
+    const launchedAtLogin = (() => {
+      try {
+        return app.getLoginItemSettings().wasOpenedAtLogin === true
+      } catch {
+        return false
+      }
+    })()
+    if (process.argv.includes('--hidden') || launchedAtLogin) {
+      if (process.platform === 'darwin' && app.dock) {
+        try {
+          app.dock.hide()
+          dockHidden = true
+        } catch {
+          /* ignore */
+        }
+      }
+    } else {
+      createWindow()
+    }
     bot.start()
     void companion.init()
     // Recover the phone tunnel right after sleep/idle or lock/unlock instead of waiting for the next probe.
@@ -288,7 +383,7 @@ if (!gotLock) {
     }
 
     app.on('activate', () => {
-      if (BrowserWindow.getAllWindows().length === 0) createWindow()
+      showMainWindow()
     })
   })
 
@@ -297,6 +392,11 @@ if (!gotLock) {
   })
 
   app.on('before-quit', () => {
+    try {
+      trayController?.destroy()
+    } catch {
+      /* ignore */
+    }
     try {
       updater?.stop()
     } catch {

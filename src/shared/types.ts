@@ -105,6 +105,8 @@ export interface Settings {
   /** paper = simulated account · dryrun = production data, no actions · live = real orders */
   mode: 'paper' | 'dryrun' | 'live'
   killSwitch: boolean
+  /** Show today's P&L % as text next to the macOS menu-bar (tray) icon. */
+  showMenuBarPnl: boolean
   universe: UniverseSettings
   llm: LlmSettings
   policy: Policy

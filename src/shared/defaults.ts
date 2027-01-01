@@ -57,6 +57,7 @@ export function createDefaultSettings(): Settings {
     monitorSeconds: 30,
     mode: 'paper',
     killSwitch: false,
+    showMenuBarPnl: true,
     universe: {
       includeMajors: true,
       minVolumeUsd: 1_000_000,

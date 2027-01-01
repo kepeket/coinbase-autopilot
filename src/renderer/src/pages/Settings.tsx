@@ -43,6 +43,27 @@ export default function SettingsPage({ state, refresh }: { state: DashboardState
   const [saving, setSaving] = useState(false)
   const [syncing, setSyncing] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
+  const [loginItem, setLoginItem] = useState<{ openAtLogin: boolean; available: boolean }>({ openAtLogin: false, available: false })
+  const [loginMsg, setLoginMsg] = useState<string | null>(null)
+
+  useEffect(() => {
+    void window.api.app
+      .loginItem()
+      .then((v) => setLoginItem(v))
+      .catch(() => {})
+  }, [])
+
+  async function toggleLoginItem(enabled: boolean) {
+    setLoginMsg(null)
+    try {
+      const res = await window.api.app.setLoginItem(enabled)
+      const fresh = await window.api.app.loginItem()
+      setLoginItem(fresh)
+      if (!res.ok) setLoginMsg(res.message || 'Could not update login item')
+    } catch (e: any) {
+      setLoginMsg(e?.message || String(e))
+    }
+  }
 
   // Keep the draft in sync when the saved settings change externally (e.g. chat patch applied)
   const savedJson = JSON.stringify(state.settings)
@@ -229,6 +250,21 @@ export default function SettingsPage({ state, refresh }: { state: DashboardState
           <div className="mt-3 flex items-center justify-between rounded-lg border border-white/[0.06] bg-black/20 px-3 py-2 text-xs">
             <span className="text-slate-400">Kill switch (blocks all new bot actions)</span>
             <Toggle checked={draft.killSwitch} onChange={(v) => mut((d) => { d.killSwitch = v })} />
+          </div>
+          <div className="mt-2 flex items-center justify-between rounded-lg border border-white/[0.06] bg-black/20 px-3 py-2 text-xs">
+            <span className="text-slate-400">Show today’s P&amp;L in the menu bar</span>
+            <Toggle checked={draft.showMenuBarPnl} onChange={(v) => mut((d) => { d.showMenuBarPnl = v })} />
+          </div>
+          <div className="mt-2 flex items-center justify-between gap-3 rounded-lg border border-white/[0.06] bg-black/20 px-3 py-2 text-xs">
+            <span className="text-slate-400">
+              Start at login (stays in menu bar, no window)
+              {!loginItem.available ? <span className="ml-1 text-[10px] text-slate-500">— installed app only</span> : null}
+            </span>
+            <Toggle checked={loginItem.openAtLogin} disabled={!loginItem.available} onChange={(v) => void toggleLoginItem(v)} />
+          </div>
+          {loginMsg ? <div className="mt-1.5 text-[10px] text-rose-300">{loginMsg}</div> : null}
+          <div className="mt-2 text-[10px] leading-snug text-slate-500">
+            Closing the window keeps the bot running in the menu bar. Left-click the menu-bar icon for goals &amp; P&amp;L; right-click for Cooldown, Kill switch and Quit.
           </div>
           <div className="mt-3 flex items-center gap-2 text-[11px] text-slate-500">
             <Shield size={13} className="text-amber-400/80" /> Current fee tier: maker {(state.fees.maker * 100).toFixed(2)}% · taker {(state.fees.taker * 100).toFixed(2)}%

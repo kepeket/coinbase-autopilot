@@ -1,6 +1,6 @@
 {
   "name": "coinbase-trader-autopilot",
-  "version": "0.9.25",
+  "version": "0.9.26",
   "private": true,
   "description": "Autonomous trading bot desktop app for Coinbase Advanced Trade (spot/USDC) with daily goal, risk policy, approvals and LLM assistant.",
   "type": "module",
@@ -60,6 +60,7 @@
     },
     "files": [
       "out/**/*",
+      "build/trayTemplate*.png",
       "package.json"
     ],
     "npmRebuild": false,

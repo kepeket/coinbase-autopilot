@@ -6,6 +6,9 @@ const api = {
     info: () => ipcRenderer.invoke('app:info'),
     checkUpdate: () => ipcRenderer.invoke('app:checkUpdate'),
     relaunch: () => ipcRenderer.invoke('app:relaunch'),
+    showMain: (nav?: 'approvals') => ipcRenderer.invoke('app:showMain', nav),
+    loginItem: () => ipcRenderer.invoke('app:loginItem'),
+    setLoginItem: (enabled: boolean) => ipcRenderer.invoke('app:setLoginItem', Boolean(enabled)),
     onUpdateAvailable: (cb: (info: any) => void) => {
       const listener = (_e: any, info: any) => cb(info)
       ipcRenderer.on('update:available', listener)
@@ -61,6 +64,9 @@ const api = {
     revokeDevice: (id: string) => ipcRenderer.invoke('companion:revokeDevice', id),
     testPush: () => ipcRenderer.invoke('companion:testPush'),
     restartTunnel: () => ipcRenderer.invoke('companion:restartTunnel')
+  },
+  tray: {
+    hide: () => ipcRenderer.invoke('tray:hide')
   },
   onUpdate: (cb: () => void) => {
     const listener = () => cb()

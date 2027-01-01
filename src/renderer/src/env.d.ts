@@ -15,6 +15,9 @@ export interface AppApi {
     info(): Promise<AppInfo>
     checkUpdate(): Promise<AppInfo>
     relaunch(): Promise<{ ok?: boolean; error?: string }>
+    showMain(nav?: 'approvals'): Promise<{ ok: boolean }>
+    loginItem(): Promise<{ openAtLogin: boolean; available: boolean }>
+    setLoginItem(enabled: boolean): Promise<{ ok: boolean; openAtLogin: boolean; message?: string }>
     onUpdateAvailable(cb: (info: UpdateInfo) => void): () => void
   }
   auth: {
@@ -54,6 +57,7 @@ export interface AppApi {
     testPush(): Promise<CompanionPushTestResult>
     restartTunnel(): Promise<CompanionStatus & { error?: string }>
   }
+  tray: { hide(): Promise<{ ok: boolean }> }
   onUpdate(cb: () => void): () => void
   onNavigateApprovals(cb: () => void): () => void
 }

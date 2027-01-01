@@ -22,4 +22,7 @@ done <<'EOF'
 EOF
 iconutil -c icns build/icon.iconset -o build/icon.icns
 rm -rf build/icon.iconset
-echo "Built build/icon.png and build/icon.icns"
+# Menu-bar template icons (16pt @1x/@2x), automatically tinted by macOS.
+rsvg-convert -w 16 -h 16 build/trayTemplate.svg -o build/trayTemplate.png
+rsvg-convert -w 32 -h 32 build/trayTemplate.svg -o build/trayTemplate@2x.png
+echo "Built build/icon.png, build/icon.icns and build/trayTemplate*.png"

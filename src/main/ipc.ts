@@ -26,6 +26,10 @@ export function registerIpc(opts: {
   relaunch: () => void
   learningsDir: string
   strategiesDir: string
+  showMain: (nav?: 'approvals') => void
+  hideTrayPopup: () => void
+  getLoginItem: () => { openAtLogin: boolean; available: boolean }
+  setLoginItem: (enabled: boolean) => { ok: boolean; openAtLogin: boolean; message?: string }
 }): void {
   const { bot, adapter, companion } = opts
 
@@ -38,6 +42,25 @@ export function registerIpc(opts: {
       setTimeout(() => opts.relaunch(), 150)
       return { ok: true }
     })
+  )
+  ipcMain.handle(
+    'app:showMain',
+    wrap((_e: any, nav?: string) => {
+      opts.showMain(nav === 'approvals' ? 'approvals' : undefined)
+      return { ok: true }
+    })
+  )
+  ipcMain.handle(
+    'tray:hide',
+    wrap(() => {
+      opts.hideTrayPopup()
+      return { ok: true }
+    })
+  )
+  ipcMain.handle('app:loginItem', wrap(() => opts.getLoginItem()))
+  ipcMain.handle(
+    'app:setLoginItem',
+    wrap((_e: any, enabled: boolean) => opts.setLoginItem(Boolean(enabled)))
   )
   ipcMain.handle('auth:status', wrap(() => adapter.authStatus()))
   ipcMain.handle(
