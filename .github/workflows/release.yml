@@ -11,7 +11,8 @@ permissions:
 
 jobs:
   macos-release:
-    runs-on: macos-latest
+    # Pin the macOS 26 arm64 hosted image (macos-latest currently points at the same pool).
+    runs-on: macos-26
     steps:
       - name: Checkout
         uses: actions/checkout@v4
