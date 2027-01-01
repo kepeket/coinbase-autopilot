@@ -135,6 +135,9 @@ export function evaluateEligibility(
   if (!active) {
     return { eligible: false, reasons: ['No active baseline benchmark to compare against'], comparedTo }
   }
+  if (!(candidate.totalReturnPct > 0)) {
+    reasons.push(`Candidate is not profitable over the window (total return ${candidate.totalReturnPct.toFixed(1)}%)`)
+  }
   if (!(candidate.objective > active.objective + STRATEGY_GATE.minObjectiveGain)) {
     reasons.push(
       `Objective ${candidate.objective.toFixed(2)} is not better than active ${active.objective.toFixed(2)} (hits ${candidate.hits} vs ${active.hits}, return ${candidate.totalReturnPct.toFixed(1)}% vs ${active.totalReturnPct.toFixed(1)}%)`

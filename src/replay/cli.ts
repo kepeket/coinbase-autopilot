@@ -8,7 +8,8 @@ import { buildDayWindows, isoDateFromSec, runBacktests, summarizeRun, dayStartSe
 import { addDays, loadSettingsFromArg, openReplayDb, runDailyReview } from './daily'
 import { runGoalLockExperiment } from './experiments'
 import { generateDailyLesson, learningsDir } from './learnings'
-import { generateDailyStrategy } from './strategies'
+import { generateDailyStrategy, rebenchmarkStoredStrategies } from './strategies'
+import { formatLabResult, loadLabCandidateFile, runStrategyLab } from './strategy-lab'
 import {
   REPLAY_DB_PATH,
   REPORTS_DIR,
@@ -221,6 +222,18 @@ async function cmdLearnings(flags: Record<string, string | boolean>): Promise<vo
 }
 
 async function cmdStrategies(flags: Record<string, string | boolean>): Promise<void> {
+  if (bool(flags, 'rebench', false)) {
+    const out = await rebenchmarkStoredStrategies({
+      dir: typeof flags.dir === 'string' ? flags.dir : undefined,
+      log
+    })
+    const b = out.baseline
+    console.log(`\nBuilt-in baseline: ${b.hits}/${b.days} hits · return ${b.totalReturnPct.toFixed(1)}% · avg ${b.avgDayPct.toFixed(2)}% · worst ${b.worstDayPct.toFixed(1)}% · maxDD ${b.maxDrawdownPct.toFixed(1)}% · trades ${b.totalTrades} · fees $${b.totalFees.toFixed(1)}`)
+    for (const e of out.entries) {
+      console.log(`- ${e.id}: ${e.eligibility.eligible ? 'ELIGIBLE' : 'not eligible'}${e.eligibility.reasons.length ? ` — ${e.eligibility.reasons.join('; ')}` : ''}${e.metrics ? ` · ${e.metrics.hits}/${e.metrics.days} hits · ${e.metrics.totalReturnPct.toFixed(1)}%` : ''}`)
+    }
+    return
+  }
   const nowSec = Math.floor(Date.now() / 1000)
   const date = typeof flags.date === 'string' ? flags.date : isoDateFromSec(nowSec)
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error(`Invalid --date (expected YYYY-MM-DD): ${date}`)
@@ -249,6 +262,56 @@ async function cmdStrategies(flags: Record<string, string | boolean>): Promise<v
   }
   console.log(`  Eligible for activation: ${e.eligibility.eligible ? 'YES' : 'NO'}${e.eligibility.reasons.length ? ` — ${e.eligibility.reasons.join('; ')}` : ''}`)
   console.log(`  Code:  ${res.codePath}\n  Bench: ${res.benchPath}`)
+}
+
+async function cmdStrategyLab(flags: Record<string, string | boolean>): Promise<void> {
+  const filesArg = typeof flags.files === 'string' ? flags.files : typeof flags.file === 'string' ? flags.file : ''
+  const paths = filesArg.split(',').map((s) => s.trim()).filter(Boolean)
+  if (!paths.length) throw new Error('usage: strategy-lab --files candidate1.js[,candidate2.js...] [--no-baseline]')
+  const candidates = paths.map(loadLabCandidateFile)
+  const res = runStrategyLab({ candidates, includeBaseline: !flags['no-baseline'], log })
+  console.log(`\nStrategy lab · ${res.dates.length} days · ${res.productCount} products`)
+  if (res.baseline) console.log(formatLabResult(res.baseline))
+  for (const c of res.candidates) {
+    console.log(formatLabResult(c))
+    if (bool(flags, 'days', false)) {
+      for (const d of c.days) {
+        console.log(
+          `  ${d.date} ${d.pnlPct >= 0 ? '+' : ''}${d.pnlPct.toFixed(2)}% ${d.hitGoal ? 'HIT' : d.goalStatus} trades ${d.tradeCount} fees $${d.fees.toFixed(2)} peak ${d.peakPct.toFixed(1)}% trough ${d.troughPct.toFixed(1)}%`
+        )
+      }
+    }
+  }
+  if (typeof flags.out === 'string') {
+    writeFileSync(
+      flags.out,
+      JSON.stringify(
+        {
+          dates: res.dates,
+          baseline: res.baseline ? res.baseline.metrics : null,
+          candidates: res.candidates.map((c) => ({
+            name: c.name,
+            path: c.path,
+            metrics: c.metrics,
+            holdout: c.holdout,
+            days: c.days.map((d) => ({
+              date: d.date,
+              pnlPct: d.pnlPct,
+              hit: d.hitGoal,
+              status: d.goalStatus,
+              trades: d.tradeCount,
+              fees: d.fees,
+              peakPct: d.peakPct,
+              troughPct: d.troughPct
+            }))
+          }))
+        },
+        null,
+        2
+      ) + '\n'
+    )
+    console.log(`Wrote ${flags.out}`)
+  }
 }
 
 async function cmdExperiment(flags: Record<string, string | boolean>): Promise<void> {
@@ -286,6 +349,9 @@ async function main(): Promise<void> {
     case 'strategies':
       await cmdStrategies(flags)
       break
+    case 'strategy-lab':
+      await cmdStrategyLab(flags)
+      break
     default:
       console.log(`coinbase-trader replay / daily improvement loop
 
@@ -295,7 +361,8 @@ Commands:
   daily-review [--date YYYY-MM-DD (default: today, or yesterday during 00:xx UTC)] [--eval-days 14] [--holdout 4] [--max-evals 500] [--max-passes 4]
                [--backfill-days 60] [--products 50] [--no-fetch] [--no-optimize] [--settings prod|<snapshotId>|<file>]
   learnings [--date YYYY-MM-DD (default: yesterday UTC)] [--dry-run] [--force] [--model <id>]
-  strategies [--date YYYY-MM-DD (default: today UTC)] [--dry-run] [--dir <dir>] [--model <id>]
+  strategies [--date YYYY-MM-DD (default: today UTC)] [--dry-run] [--dir <dir>] [--model <id>] [--rebench]
+  strategy-lab --files candidate1.js[,candidate2.js...] [--no-baseline]
   configs list | show <id|hash> | diff <id|hash> [prod|<otherId>]
   experiment [--name goal-lock-v1] [--from 2026-11-03] [--to YYYY-MM-DD]
 

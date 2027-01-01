@@ -1,6 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { mergeSettings } from '../shared/defaults'
 import type { Settings } from '../shared/types'
 import {
   evaluateEligibility,
@@ -26,15 +25,8 @@ import {
   writeStrategyBench,
   writeStrategyCode
 } from '../main/services/strategy-store'
-import {
-  PROD_DB_PATH,
-  REPLAY_DB_PATH,
-  listConfigs,
-  loadConfigSnapshot,
-  loadProdDayStats,
-  loadProdFees,
-  loadProdSettings
-} from './config'
+import { PROD_DB_PATH, REPLAY_DB_PATH, loadProdDayStats, loadProdFees, loadProdSettings } from './config'
+import { buildSettingsHistory } from './settings-history'
 import { ReplayDb } from './db'
 import { DayMarket, loadMarketStore } from './market'
 import { buildDayWindows, dayStartSec, isoDateFromSec, objectiveFor, summarizeRun, type BacktestRun, type BacktestSummary, type DayWindow } from './optimizer'
@@ -48,33 +40,6 @@ function addDays(date: string, n: number): string {
 /** Merge a candidate's sanitized settings patch onto the day-start settings. */
 export function applySettingsPatch(base: Settings, patch: Partial<Settings> | null | undefined): Settings {
   return applyStrategySettingsPatch(base, patch)
-}
-
-/** Reconstruct the settings that were in effect at the start of a historical UTC day from config snapshots. */
-function makeDayStartSettings(prodSettings: Settings): (date: string) => { settings: Settings; source: string } {
-  const currents = listConfigs().filter((c) => c.label === 'current')
-  const loaded = new Map<string, Settings>()
-  const loadSnap = (id: string): Settings | null => {
-    if (loaded.has(id)) return loaded.get(id)!
-    const snap = loadConfigSnapshot(id)
-    const s = snap ? mergeSettings(snap.settings) : null
-    if (s) loaded.set(id, s)
-    return s
-  }
-  return (date: string) => {
-    if (!currents.length) return { settings: prodSettings, source: 'live settings (no snapshots yet)' }
-    let pick = currents.find((c: any) => c.date === date)
-    if (!pick) {
-      const end = Date.parse(`${date}T23:59:59.999Z`)
-      const before = currents
-        .filter((c) => Date.parse(c.createdAt) <= end)
-        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0]
-      pick = before || [...currents].sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0]
-    }
-    const s = loadSnap(pick.id)
-    if (s) return { settings: s, source: `config snapshot ${pick.id} (${pick.date || pick.createdAt.slice(0, 10)})` }
-    return { settings: prodSettings, source: 'live settings (snapshot file missing)' }
-  }
 }
 
 function metricsFromSummary(s: BacktestSummary): StrategyMetrics {
@@ -326,7 +291,7 @@ export async function generateDailyStrategy(opts: GenerateStrategyOptions = {}):
     if (dates.length < 3) throw new Error('Not enough completed replay days to benchmark a strategy; run backfill first')
     const windows = buildDayWindows(dates, nowSec)
     const store = loadMarketStore(db, dayStartSec(dates[0]), nowSec + 86400)
-    const dayStartSettings = makeDayStartSettings(prodSettings)
+    const dayStartSettings = buildSettingsHistory(PROD_DB_PATH, prodSettings)
     const prodStats = new Map(loadProdDayStats().map((s) => [s.date, s]))
     const capitalForDay = (date: string): number => {
       const st = prodStats.get(date)
@@ -343,7 +308,7 @@ export async function generateDailyStrategy(opts: GenerateStrategyOptions = {}):
         fees: tradingFees,
         strategy: compiled.strategy,
         patch: compiled.summary.settingsPatch || patch,
-        settingsForDay: (d) => dayStartSettings(d),
+        settingsForDay: (d) => dayStartSettings.at(d),
         capitalForDay,
         objectiveSettings: prodSettings,
         log
@@ -358,7 +323,7 @@ export async function generateDailyStrategy(opts: GenerateStrategyOptions = {}):
       windows,
       fees: tradingFees,
       strategy: new StrategyEngine(),
-      settingsForDay: (d) => dayStartSettings(d),
+      settingsForDay: (d) => dayStartSettings.at(d),
       capitalForDay,
       objectiveSettings: prodSettings,
       log
@@ -559,6 +524,171 @@ export async function generateDailyStrategy(opts: GenerateStrategyOptions = {}):
       attempts,
       usage
     }
+  } finally {
+    db.close()
+  }
+}
+
+export interface RebenchResult {
+  baseline: StrategyMetrics
+  entries: { id: string; eligibility: { eligible: boolean; reasons: string[] }; metrics?: StrategyMetrics; error?: string }[]
+}
+
+/**
+ * Recompute the stored benchmarks (built-in baseline + every existing candidate) with the current
+ * simulator/settings-history logic. Never changes `activeId` and never generates a new strategy.
+ */
+export async function rebenchmarkStoredStrategies(opts: { dir?: string; log?: (msg: string) => void } = {}): Promise<RebenchResult> {
+  const log = opts.log || (() => {})
+  const dir = opts.dir || strategiesDir()
+  const reg = readRegistry(dir)
+  const prodSettings = loadProdSettings(PROD_DB_PATH)
+  const tradingFees = loadProdFees(PROD_DB_PATH)
+  const db = new ReplayDb(REPLAY_DB_PATH)
+  try {
+    const nowSec = Math.floor(Date.now() / 1000)
+    const dates = listCompletedBenchDays(db, nowSec)
+    if (dates.length < 3) throw new Error('Not enough completed replay days to benchmark; run backfill first')
+    const windows = buildDayWindows(dates, nowSec)
+    const store = loadMarketStore(db, dayStartSec(dates[0]), nowSec + 86400)
+    const history = buildSettingsHistory(PROD_DB_PATH, prodSettings)
+    const prodStats = new Map(loadProdDayStats().map((s) => [s.date, s]))
+    const capitalForDay = (date: string): number => {
+      const st = prodStats.get(date)
+      const eq = st?.startEquity
+      return eq && Number.isFinite(eq) && eq > 0 ? Math.round(eq * 100) / 100 : 200
+    }
+    const run = (code: string | null, patch: Partial<Settings> | undefined, name: string): StrategyRunResult => {
+      if (!code) {
+        return runStrategyOnWindows({
+          db,
+          store,
+          windows,
+          fees: tradingFees,
+          strategy: new StrategyEngine(),
+          settingsForDay: (d) => history.at(d),
+          capitalForDay,
+          objectiveSettings: prodSettings,
+          log
+        })
+      }
+      const compiled = compileStrategyModule(code, { filename: `${name}.js` })
+      if (!compiled.ok) throw new Error(compiled.error)
+      return runStrategyOnWindows({
+        db,
+        store,
+        windows,
+        fees: tradingFees,
+        strategy: compiled.strategy,
+        patch: compiled.summary.settingsPatch || patch,
+        settingsForDay: (d) => history.at(d),
+        capitalForDay,
+        objectiveSettings: prodSettings,
+        log
+      })
+    }
+
+    log(`Rebenchmarking built-in strategy across ${dates.length} days × ${store.products.length} tracked products…`)
+    const baseline = run(null, undefined, 'builtin')
+    const baselineDays = toBenchDays(baseline.days)
+    const baselineCurve = equityCurveFromDays(baselineDays)
+    const builtinBench: StrategyBench = {
+      meta: {
+        id: BUILTIN_ID,
+        name: 'Built-in strategy',
+        description: 'Production StrategyEngine benchmarked with the day-start settings history (audit log, legacy-normalized) and current entry/fee rules.',
+        generatedAt: new Date().toISOString(),
+        date: isoDateFromSec(nowSec),
+        codeHash: '',
+        products: store.products.length,
+        dates,
+        settingsSource: baseline.settingsSource,
+        notes: [
+          'Historical days use the settings in effect at UTC day start reconstructed from the audit_log settings.update history (legacy snapshots normalized: absent newer features stay disabled). Pre-live days fall back to current live settings.',
+          'Each day starts from live day_stats.start_equity where recorded (otherwise $200) and a flat account; same strategy code/risk validation as live, 1m OHLC replay with spread proxy.'
+        ]
+      },
+      days: baselineDays,
+      metrics: baseline.metrics,
+      holdout: baseline.holdout,
+      equityCurve: baselineCurve,
+      baseline: { days: baselineDays, metrics: baseline.metrics, holdout: baseline.holdout, equityCurve: baselineCurve },
+      eligibility: { eligible: false, reasons: ['Built-in strategy is the default fallback'] }
+    }
+    writeStrategyBench(dir, BUILTIN_ID, builtinBench)
+
+    const entries: StrategyEntry[] = []
+    const summaries: RebenchResult['entries'] = []
+    for (const entry of reg.entries) {
+      if (entry.id === BUILTIN_ID) {
+        const builtinUpdated: StrategyEntry = {
+          ...builtinEntry(false),
+          benchFile: 'bench/builtin.json',
+          metrics: baseline.metrics,
+          baselineMetrics: baseline.metrics,
+          holdoutMetrics: baseline.holdout,
+          baselineHoldoutMetrics: baseline.holdout,
+          eligibility: { eligible: false, reasons: ['Built-in strategy is the default fallback'] }
+        }
+        entries.push(builtinUpdated)
+        summaries.push({ id: BUILTIN_ID, eligibility: builtinUpdated.eligibility, metrics: baseline.metrics })
+        continue
+      }
+      try {
+        const code = readFileSync(join(dir, entry.codeFile), 'utf8')
+        log(`Rebenchmarking ${entry.id}…`)
+        const candidate = run(code, entry.settingsPatch, entry.id)
+        const eligibility = evaluateEligibility(candidate.metrics, baseline.metrics, {
+          comparedTo: BUILTIN_ID,
+          candidateHoldout: candidate.holdout,
+          activeHoldout: baseline.holdout
+        })
+        const candidateDays = toBenchDays(candidate.days)
+        const bench: StrategyBench = {
+          meta: {
+            id: entry.id,
+            name: entry.name,
+            description: entry.description,
+            generatedAt: new Date().toISOString(),
+            date: entry.date,
+            codeHash: codeHash(code),
+            products: store.products.length,
+            dates,
+            settingsSource: candidate.settingsSource,
+            notes: [
+              'Rebenchmarked with day-start settings history from the live audit log (legacy snapshots normalized) and current entry/fee rules.',
+              'Each day starts from live day_stats.start_equity where recorded (otherwise $200) and a flat account; built-in baseline benchmarked on the same window/context.'
+            ]
+          },
+          days: candidateDays,
+          metrics: candidate.metrics,
+          holdout: candidate.holdout,
+          equityCurve: equityCurveFromDays(candidateDays),
+          baseline: { days: baselineDays, metrics: baseline.metrics, holdout: baseline.holdout, equityCurve: baselineCurve },
+          eligibility
+        }
+        writeStrategyBench(dir, entry.id, bench)
+        const updated: StrategyEntry = {
+          ...entry,
+          metrics: candidate.metrics,
+          baselineMetrics: baseline.metrics,
+          holdoutMetrics: candidate.holdout,
+          baselineHoldoutMetrics: baseline.holdout,
+          eligibility,
+          error: undefined
+        }
+        entries.push(updated)
+        summaries.push({ id: entry.id, eligibility, metrics: candidate.metrics })
+      } catch (e: any) {
+        const err = String(e?.message || e)
+        const eligibility = { eligible: false, reasons: [`Rebenchmark failed: ${err}`] }
+        entries.push({ ...entry, eligibility, error: err })
+        summaries.push({ id: entry.id, eligibility, error: err })
+      }
+    }
+    // Preserve activeId strictly: this operation never activates anything.
+    writeRegistry(dir, { activeId: reg.activeId || BUILTIN_ID, updatedAt: new Date().toISOString(), entries })
+    return { baseline: baseline.metrics, entries: summaries }
   } finally {
     db.close()
   }

@@ -65,13 +65,28 @@ sandboxed `node:vm` module (`decide(input, lib, base)`), benchmarks it with the 
 across **all tracked products** over all completed full days, and saves `code/<id>.js`,
 `bench/<id>.json` and `registry.json` under `<userData>/strategies/` (override with `STRATEGY_DIR`).
 Each replay day starts from the live `day_stats.start_equity` when recorded (otherwise $200) and the
-day-start settings snapshot; a candidate's `settingsPatch` is layered on top. The benchmark stores the
-built-in baseline, holdout split and condensed daily equity curve. Activation is gated (objective
-slightly better than active, drawdown tolerance ≤ 2pp, holdout not worse) and happens only from the
-desktop **Strategies** page; the running bot hot-swaps the active module and falls back to the
-built-in strategy if the module errors. The hourly cron retries until today's candidate is stored
-(`logs/strategies.log`). Manual testing: `npm run strategies -- --date YYYY-MM-DD --code-file path.js`
-(or `--dry-run` to print the prompt). Default backfill universe is now 50 products
+day-start settings reconstructed from production `audit_log` `settings.update` history
+(`src/replay/settings-history.ts`: full snapshots + partial patches, normalized to the current schema
+without retroactively enabling newer features; falls back to live settings before the earliest live
+history); a candidate's `settingsPatch` is layered on top. The benchmark stores the built-in
+baseline, holdout split and condensed daily equity curve. Activation is gated (objective slightly
+better than active, candidate profitable over the window, drawdown tolerance ≤ 2pp, holdout not
+worse) and happens only from the desktop **Strategies** page; the running bot hot-swaps the active
+module and falls back to the built-in strategy if the module errors. The hourly cron retries until
+today's candidate is stored (`logs/strategies.log`). Manual testing:
+`npm run strategies -- --date YYYY-MM-DD --code-file path.js` (or `--dry-run` to print the prompt);
+`npm run strategies -- --rebench` recomputes all stored benchmarks (baseline + every candidate, same
+settings history) without changing `activeId` or generating anything.
+
+### Strategy lab (fast replay-only iteration)
+
+`npm run replay -- strategy-lab --files candidate1.js[,candidate2.js...] [--no-baseline] [--days] [--out file.json]`
+benchmarks one or more candidate modules against the same completed days, settings history, fees,
+capital and holdout split as the production benchmark, sharing each day's market across candidates,
+without touching the production strategies directory or registry. This is the harness used to build
+and compare candidates before storing/activating one. The first lab strategy is archived in
+`reports/strategy-lab/` (`selective-momentum-atr7.js` + `results.md`, 19/59 hits, +39.1% total,
+maxDD 15.0%). Default backfill universe is now 50 products
 (`npm run replay:backfill -- --days 60 --products 50`).
 
 ## Data

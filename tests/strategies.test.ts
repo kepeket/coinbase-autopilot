@@ -150,6 +150,15 @@ describe('strategy activation gate', () => {
     expect(worseHoldout.reasons.join(' ')).toMatch(/Holdout/)
     expect(evaluateEligibility(metrics({ objective: 1001 }), null).eligible).toBe(false)
   })
+
+  it('rejects a candidate that is not profitable over the window', () => {
+    const active = metrics({ totalReturnPct: -98, objective: -3000 })
+    const res = evaluateEligibility(metrics({ objective: 1001, totalReturnPct: -5 }), active)
+    expect(res.eligible).toBe(false)
+    expect(res.reasons.join(' ')).toMatch(/not profitable/i)
+    const ok = evaluateEligibility(metrics({ objective: 1001, totalReturnPct: 39.1 }), active)
+    expect(ok.eligible).toBe(true)
+  })
 })
 
 describe('strategy store + runtime activation', () => {
