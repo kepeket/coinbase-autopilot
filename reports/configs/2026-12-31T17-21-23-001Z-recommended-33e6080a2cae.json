@@ -1,0 +1,74 @@
+{
+  "id": "2026-12-31T17-21-23-001Z-recommended-33e6080a2cae",
+  "createdAt": "2026-12-31T17:21:23.001Z",
+  "label": "recommended",
+  "hash": "33e6080a2cae",
+  "date": "2026-12-31",
+  "parentHash": "568665d2d627",
+  "note": "recommended by daily review 2026-12-31 (3 change(s))",
+  "settings": {
+    "goalType": "pct",
+    "goalValue": 6,
+    "cycleMinutes": 5,
+    "monitorSeconds": 30,
+    "mode": "live",
+    "killSwitch": false,
+    "universe": {
+      "includeMajors": true,
+      "minVolumeUsd": 1000000,
+      "maxSpreadBps": 15,
+      "excludeStablecoins": true
+    },
+    "llm": {
+      "enabled": true,
+      "model": "opencode-go/deepseek-v4.1-flash",
+      "classifyEnabled": true
+    },
+    "policy": {
+      "matrix": {
+        "entry.new": "auto",
+        "position.add": "auto",
+        "tp.set": "auto",
+        "stop.ratchet": "auto",
+        "protect.position": "auto",
+        "exit.market": "approval",
+        "exit.toUsdc": "auto",
+        "policy.change": "approval",
+        "resume_after_breaker": "auto"
+      },
+      "caps": {
+        "maxPositions": 12,
+        "maxPositionPct": 50,
+        "dailyLossPct": 5,
+        "cooldownMinutes": 60,
+        "maxOrderUsdc": 0,
+        "autoEntryMaxUsdc": 30,
+        "minScore": 60,
+        "minRiskReward": 1.3,
+        "tpAtrMult": 1,
+        "tpTrailPct": 0.01,
+        "highVolSharePct": 10,
+        "highVolMinRR": 0.7,
+        "highVolAtrPct": 3,
+        "highVolScoreMin": 85,
+        "highVolAutoApprove": true,
+        "trailAtrMult": 1.5,
+        "trailMinPct": 0.02,
+        "trailMaxPct": 0.05,
+        "swingTrailMult": 1.5,
+        "swingTrailMinPct": 0.02,
+        "swingTrailMaxPct": 0.02,
+        "trailPct": 0.08,
+        "trailMinStepPct": 0.005,
+        "trailThrottleSec": 30,
+        "limitGapPct": 0.005
+      },
+      "overdrive": {
+        "trailFactor": 0.5,
+        "sizeFactor": 0.5,
+        "floorEnabled": true,
+        "floorCushionPct": 0.0025
+      }
+    }
+  }
+}

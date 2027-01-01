@@ -14,6 +14,7 @@ import { AlertEngine } from './alerts'
 import { PushService, type PushPayload, type SecretCodec } from './push'
 import { CompanionServer, type PairFailure, type PairSuccess } from './server'
 import { detectTailscale } from './tailscale'
+import { TunnelSupervisor } from './tunnel'
 
 const PAIR_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 const PAIR_TTL_MS = 5 * 60 * 1000
@@ -29,6 +30,7 @@ export interface CompanionManagerOpts {
   secretCodec: SecretCodec
   tailscaleDetector?: () => Promise<CompanionTailscaleStatus>
   onError?: (message: string) => void
+  onTunnelNotify?: (title: string, body: string) => void
 }
 
 function sha256Hex(value: string): string {
@@ -94,6 +96,7 @@ export class CompanionManager {
   private pushChain: Promise<void> = Promise.resolve()
   private recentPushKeys = new Map<string, number>()
   private disposed = false
+  private tunnel: TunnelSupervisor
 
   constructor(private opts: CompanionManagerOpts) {
     this.enabled = Boolean(opts.db.kvGet<boolean>('companion_enabled'))
@@ -108,6 +111,12 @@ export class CompanionManager {
       getState: opts.getState,
       onNewAlerts: (alerts) => this.handleNewAlerts(alerts)
     })
+    this.tunnel = new TunnelSupervisor({
+      getTarget: () => ({ enabled: this.enabled && Boolean(this.server), url: this.customUrl, port: this.currentPort() }),
+      notify: (title, body) => this.opts.onTunnelNotify?.(title, body),
+      audit: (action, detail) => this.opts.db.addAudit('companion', action, detail ?? {}),
+      log: (line) => console.log('[tunnel]', line)
+    })
   }
 
   async init(): Promise<void> {
@@ -120,6 +129,7 @@ export class CompanionManager {
         this.opts.onError?.(this.lastError)
       }
     }
+    this.tunnel.sync()
   }
 
   private async refreshTailscale(force = false): Promise<CompanionTailscaleStatus> {
@@ -219,6 +229,7 @@ export class CompanionManager {
     } catch {
       /* ignore */
     }
+    this.tunnel.sync()
   }
 
   private async stopServer(): Promise<void> {
@@ -230,6 +241,7 @@ export class CompanionManager {
     const server = this.server
     this.server = null
     if (server) await server.stop().catch(() => {})
+    this.tunnel.sync()
   }
 
   async setEnabled(enabled: boolean): Promise<CompanionStatus> {
@@ -296,8 +308,19 @@ export class CompanionManager {
       devices,
       pushSubscriptions: this.opts.db.countCompanionPushSubscriptions(),
       vapidPublicKey,
-      lastError: this.lastError
+      lastError: this.lastError,
+      tunnel: this.tunnel.status()
     }
+  }
+
+  /** Called by the app on system resume/unlock to recover the tunnel quickly after idle sleep. */
+  handleSystemResume(): void {
+    this.tunnel.handleResume()
+  }
+
+  /** Manual "Restart tunnel" action from the Phone page. */
+  restartTunnel(): CompanionStatus['tunnel'] {
+    return this.tunnel.restart()
   }
 
   /** One-time pairing code (5 min) for the desktop UI / QR. */
@@ -322,6 +345,7 @@ export class CompanionManager {
     if (normalized) this.opts.db.kvSet('companion_public_url', normalized)
     else this.opts.db.kvSet('companion_public_url', null)
     this.opts.db.addAudit('user', 'companion.public_url', { url: normalized })
+    this.tunnel.sync()
     return this.status()
   }
 
@@ -495,6 +519,7 @@ export class CompanionManager {
 
   async dispose(): Promise<void> {
     this.disposed = true
+    this.tunnel.dispose()
     await this.stopServer()
     await this.pushChain.catch(() => {})
   }

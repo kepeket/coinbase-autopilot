@@ -1,6 +1,28 @@
+import type { Candidate } from './types'
+
 export interface MarkSample {
   ts: number
   price: number
+}
+
+/**
+ * Per-candidate market regime: the candidate's own price is below its 1h EMA50.
+ * Missing metrics/price never classify a product as risk-off.
+ */
+export function isCandidateRiskOff(
+  c: Pick<Candidate, 'metrics' | 'proposal'> | { metrics?: Candidate['metrics']; proposal?: Candidate['proposal']; price?: number } | null | undefined
+): boolean {
+  const ema50 = c?.metrics?.ema50_1h
+  const price = c?.proposal?.entry ?? (c as { price?: number } | null | undefined)?.price
+  return (
+    typeof ema50 === 'number' &&
+    Number.isFinite(ema50) &&
+    ema50 > 0 &&
+    typeof price === 'number' &&
+    Number.isFinite(price) &&
+    price > 0 &&
+    price < ema50
+  )
 }
 
 /**

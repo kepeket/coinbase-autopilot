@@ -16,7 +16,7 @@ interface OpencodeRunResult extends LlmResult {
   error?: string
 }
 
-function runOpencode(model: string, prompt: string, timeoutMs = 90_000): Promise<OpencodeRunResult> {
+export function runOpencode(model: string, prompt: string, timeoutMs = 90_000): Promise<OpencodeRunResult> {
   return new Promise((resolve) => {
     const args = ['run', '--format', 'json', '--model', model, prompt]
     const child = execFile(
@@ -168,13 +168,17 @@ export function sanitizeSettingsPatch(raw: any): Partial<Settings> | null {
         'trailPct',
         'trailMinStepPct',
         'trailThrottleSec',
-        'limitGapPct'
+        'limitGapPct',
+        'entryOrderTtlMinutes'
       ]
       for (const k of capKeys) {
         if (num(raw.policy.caps[k]) !== undefined) caps[k] = num(raw.policy.caps[k])
       }
       if (bool(raw.policy.caps.highVolAutoApprove) !== undefined) {
         caps.highVolAutoApprove = bool(raw.policy.caps.highVolAutoApprove)
+      }
+      if (raw.policy.caps.entryPriceMode === 'bid' || raw.policy.caps.entryPriceMode === 'nearAsk') {
+        caps.entryPriceMode = raw.policy.caps.entryPriceMode
       }
       if (Object.keys(caps).length) pol.caps = caps
     }
@@ -250,7 +254,7 @@ export class LlmService {
       'universe {includeMajors, minVolumeUsd, maxSpreadBps, excludeStablecoins},',
       'llm {enabled, model, classifyEnabled},',
       'policy {matrix {(action): "auto"|"approval"|"forbidden"}, caps {maxPositions, maxPositionPct, dailyLossPct, cooldownMinutes,',
-      'maxOrderUsdc, autoEntryMaxUsdc, minScore, minRiskReward, tpAtrMult, tpTrailPct, highVolSharePct, highVolMinRR, highVolAtrPct, highVolScoreMin, highVolAutoApprove, trailAtrMult, trailMinPct, trailMaxPct, swingTrailMult, swingTrailMinPct, swingTrailMaxPct, trailPct, trailMinStepPct, trailThrottleSec, limitGapPct},',
+      'maxOrderUsdc, autoEntryMaxUsdc, minScore, minRiskReward, tpAtrMult, tpTrailPct, highVolSharePct, highVolMinRR, highVolAtrPct, highVolScoreMin, highVolAutoApprove, trailAtrMult, trailMinPct, trailMaxPct, swingTrailMult, swingTrailMinPct, swingTrailMaxPct, trailPct, trailMinStepPct, trailThrottleSec, limitGapPct, entryPriceMode ("bid"|"nearAsk"), entryOrderTtlMinutes},',
       'overdrive {trailFactor, sizeFactor, floorEnabled, floorCushionPct}}.',
       'Do NOT propose trading mode (paper/live) or kill switch changes; tell the user to use the UI for those.',
       'Only propose a patch when the user asks to change settings; otherwise proposedPatch must be null.',

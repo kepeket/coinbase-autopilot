@@ -3,6 +3,29 @@
 All notable changes to **Autopilot — Coinbase Trader** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses semantic versioning.
 
+## [0.9.25] — 2027-01-01
+
+### Added
+- **Daily Learnings** (new **Learnings** nav page): every UTC day the LLM reads the previous day's live logs (fills, decisions/ratchets, approvals, audit/settings changes, day stats, daily report) and publishes one plain-language lesson with evidence. Duplicate topics are rejected deterministically (normalized topic key + title-similarity check; retried once with feedback), lessons live in `<userData>/learnings/<date>.json` (no git mirror), seeded with the 2026-12-31 ratchet post-mortem. The hourly LaunchAgent retries until yesterday's lesson is published.
+- **Strategy lab** (new **Strategies** nav page): one generated strategy candidate per UTC day via opencode, stored under `<userData>/strategies/` (`code/<id>.js`, `bench/<id>.json`, `registry.json`). Modules run in a sandboxed `node:vm` (`decide(input, lib, base)`, optional `settingsPatch`/`scanTopN`), are benchmarked with the replay simulator across all tracked products (day-start equity from live `day_stats` where recorded, day-start settings snapshots, flat account per day), with built-in baseline, holdout split, condensed equity curve, day-by-day P&L, foresight projection and code view. Activation is gated (objective better than active, max drawdown within 2pp, holdout not worse), audited, hot-swapped by the bot, and can be reverted to built-in; runtime errors fall back to built-in and are audited.
+- **Offline replay & daily review tooling** (`src/replay/`): 60-day backfill of 1m/1h/4h/1d Coinbase candles for the top **50** USDC products + majors into `data/replay/replay.db`; CLI commands `backfill`, `replay`, `daily-review`, `learnings`, `strategies`, `experiment`, `configs`; daily review reports (`reports/daily/`), config snapshots (`reports/configs/`), strategy experiments (`reports/experiments/`), LaunchAgent scripts (`scripts/daily-review-cron.sh`, `scripts/install-daily-review.sh`) and docs (`docs/daily-review.md`, `docs/strategy-ideas.md`). Combined with Learnings and Strategies in the hourly cron.
+- **App-supervised ngrok tunnel** (Phone page): the app spawns/supervises the ngrok agent for a saved ngrok custom URL (passing `~/.config/ngrok/autopilot-policy.yml` when present), probes `/api/health` every 15s, treats ngrok OAuth redirects/401/403 as a healthy edge, restarts with backoff on crashes/failed probes, adopts an already-healthy externally started agent instead of spawning a duplicate, recovers immediately on system resume/unlock (no caffeinate/power blockers), notifies on outages, and exposes status/log tail/restart button (`companion:restartTunnel`).
+- **Entry execution improvements**: new `policy.caps.entryPriceMode` (default `'nearAsk'` = post-only one tick below best ask, top of book, still maker; `'bid'` legacy) and `entryOrderTtlMinutes` (default 2 min; checked every 30s monitor tick and cycle) which cancels unfilled BUY entry/add limit orders (logged as `entry.cancelled`) and frees locked USDC. Replay simulator mirrors near-ask pricing and the TTL. Both settings exposed in Settings → Risk caps; added helper tests.
+- **Live fee tier sync**: the app persists the fetched Coinbase fee tier in `kv['fees_current']`; replay CLI/daily review/experiments/strategies read `loadProdFees()` so when the account moves from Intro (0.25% maker / 0.50% taker) to Advanced 1 (0.20% / 0.40%) live break-even/TP math and replay benchmarks update automatically.
+- Shared analysis/scoring extracted (`src/main/services/analyze.ts`, `src/shared/entry.ts`) so live and replay run the same logic; `docs/strategy-ideas.md` records the VVV post-mortem, per-coin volatility bucket strategy idea and the 30-minute LLM portfolio review idea.
+
+### Changed
+- **Per-product risk-off gate**: each product is now paused individually for new entries/adds while its own price trades below its 1h EMA50 (replaces the BTC-USDC-wide risk-off gate); it resumes automatically when it reclaims its EMA50 while other products remain tradeable. Replay/experiments follow the same semantics (`isCandidateRiskOff`, `riskOffProducts`).
+- Entry/add sizing, risk validation and replay use the effective entry limit price (near-ask when configured).
+- Settings/LLM patch sanitizer and replay config snapshots know the new entry-pricing/TTL settings; README updated for per-product risk-off and risk-bucket behavior.
+- `daily-review` default product universe raised from 36 to 50; backfilled data expanded to 50 products × 60 days.
+
+### Fixed
+- **Tunnel duplicate-agent loop**: health probe treated an OAuth-login redirect from the ngrok edge as unhealthy, causing repeated `ERR_NGROK_334` restarts while an external agent was already serving the domain; auth-gated responses now count as online and an existing agent is adopted/watched, with takeover only if it stops responding. App-managed agents inherit the configured ngrok traffic policy (OAuth gate).
+- **Stale unfilled entry orders**: post-only buy orders could stay open for hours locking USDC (e.g. NEAR 09:31, VVV add 14:53) and delaying later signals; they are now cancelled after the 2-minute TTL on the next monitor tick/cycle.
+- **Fee-aware replay drift**: replay previously hardcoded Intro fees; it now reads the live fee tier persisted by the app.
+- Replay/tests: risk cooldown checks use the simulation clock (`RiskContext.now`), keeping replay behavior deterministic.
+
 ## [0.9.21] — 2026-12-31
 
 ### Removed

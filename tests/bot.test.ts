@@ -468,7 +468,7 @@ describe('cooldowns and market regime', () => {
     }
   }, 30000)
 
-  it('blocks new entries when BTC-USDC is below its 1h EMA50 (market risk-off) and resumes on reclaim', async () => {
+  it('per-candidate regime: BTC below its 1h EMA50 does not block an uptrending candidate', async () => {
     const { db, adapter, bot } = makeBot()
     const origCandles = adapter.candles.bind(adapter)
     const now = Math.floor(Date.now() / 1000)
@@ -481,16 +481,44 @@ describe('cooldowns and market regime', () => {
       product === 'BTC-USDC' && granularity === '1h' ? downCandles : origCandles(product, granularity)
     await bot.reconcile()
     await bot.runCycle()
-    let st = bot.getState()
-    expect(st.approvals.filter((a) => a.status === 'pending')).toHaveLength(0)
-    expect(st.decisions.some((d) => d.kind === 'market.risk_off')).toBe(true)
+    const st = bot.getState()
+    expect(st.decisions.some((d) => d.kind === 'market.risk_off')).toBe(false)
+    expect(st.approvals.filter((a) => a.status === 'pending')).toHaveLength(1)
+    db.close()
+  }, 30000)
 
-    // BTC reclaims EMA50 -> risk-on and the next cycle can queue an entry approval.
-    db.db.prepare("DELETE FROM candles WHERE product = 'BTC-USDC' AND granularity = '1h'").run()
+  it('blocks new entries when the candidate itself is below its 1h EMA50 and resumes on reclaim', async () => {
+    const { db, adapter, bot, lastClose } = makeBot()
+    const origCandles = adapter.candles.bind(adapter)
+    const now = Math.floor(Date.now() / 1000)
+    // Long-term 4h/1d candles stay bullish; only the candidate's 1h series declines below its EMA50.
+    const down1h = Array.from({ length: 260 }, (_, i) => {
+      const close = lastClose * (1.12 - (0.12 * i) / 259)
+      return {
+        start: now - (260 - i) * 3600,
+        open: close * 1.001,
+        high: close * 1.002,
+        low: close * 0.999,
+        close,
+        volume: 1000
+      }
+    })
+    adapter.candles = async (product: string, granularity: string) =>
+      product === 'TEST-USDC' && granularity === '1h' ? down1h : origCandles(product, granularity)
+    await bot.reconcile()
+    await bot.runCycle()
+    let st = bot.getState()
+    expect(bot.candidates.length).toBeGreaterThan(0)
+    expect(bot.candidates[0].metrics.ema50_1h).toBeGreaterThan(bot.candidates[0].proposal.entry)
+    expect(st.approvals.filter((a) => a.status === 'pending')).toHaveLength(0)
+    expect(st.decisions.some((d) => d.kind === 'market.risk_off' && /TEST-USDC/.test(d.summary))).toBe(true)
+
+    // Candidate reclaims its own EMA50 -> risk-on and the next cycle can queue an entry approval.
+    db.db.prepare("DELETE FROM candles WHERE product = 'TEST-USDC' AND granularity = '1h'").run()
     adapter.candles = origCandles
     await bot.runCycle()
     st = bot.getState()
-    expect(st.decisions.some((d) => d.kind === 'market.risk_on')).toBe(true)
+    expect(st.decisions.some((d) => d.kind === 'market.risk_on' && /TEST-USDC/.test(d.summary))).toBe(true)
     expect(st.approvals.filter((a) => a.status === 'pending')).toHaveLength(1)
     db.close()
   }, 30000)

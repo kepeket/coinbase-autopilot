@@ -6,6 +6,8 @@ import type {
   CompanionPushTestResult,
   CompanionStatus
 } from '../../shared/companion'
+import type { LearningsList } from '../../shared/learnings'
+import type { StrategyBench, StrategyEntry, StrategyList } from '../../shared/strategies'
 
 export interface AppApi {
   getState(): Promise<DashboardState>
@@ -36,6 +38,12 @@ export interface AppApi {
   }
   positions: { close(product: string): Promise<{ result: { ok: boolean; message: string }; state: DashboardState }> }
   chart: { get(product: string, granularity: string): Promise<ChartPayload> }
+  learnings: { list(): Promise<LearningsList> }
+  strategies: {
+    list(): Promise<StrategyList & { error?: string }>
+    detail(id: string): Promise<{ activeId: string; entry: StrategyEntry; bench: StrategyBench | null; code: string | null }>
+    activate(id: string): Promise<StrategyList & { result?: { ok: boolean; message: string }; error?: string }>
+  }
   companion: {
     status(): Promise<CompanionStatus>
     setEnabled(enabled: boolean): Promise<CompanionStatus>
@@ -44,6 +52,7 @@ export interface AppApi {
     createPairing(): Promise<CompanionPairing & { error?: string }>
     revokeDevice(id: string): Promise<CompanionStatus>
     testPush(): Promise<CompanionPushTestResult>
+    restartTunnel(): Promise<CompanionStatus & { error?: string }>
   }
   onUpdate(cb: () => void): () => void
   onNavigateApprovals(cb: () => void): () => void

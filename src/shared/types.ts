@@ -64,6 +64,10 @@ export interface PolicyCaps {
   trailThrottleSec: number
   /** Limit price sits this fraction below the stop trigger. */
   limitGapPct: number
+  /** Entry/add limit pricing: 'bid' = passive at best bid; 'nearAsk' = post-only one tick below best ask (top of book, faster fills). */
+  entryPriceMode?: 'bid' | 'nearAsk'
+  /** Cancel unfilled entry/add orders after this many minutes (0 = never). Checked every monitor tick (30s) and cycle. */
+  entryOrderTtlMinutes?: number
 }
 
 export interface OverdriveSettings {
@@ -145,6 +149,9 @@ export interface CandidateProposal {
 export interface Candidate {
   product: string
   price: number
+  /** live best bid / best ask from the scan quote (used for entry limit pricing) */
+  bid?: number
+  ask?: number
   pct24: number
   volUsd: number
   spreadBps: number

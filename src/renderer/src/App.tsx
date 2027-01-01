@@ -2,7 +2,9 @@ import React, { useCallback, useEffect, useState } from 'react'
 import {
   Activity,
   Bot,
+  FlaskConical,
   LayoutDashboard,
+  Lightbulb,
   ListFilter,
   MessageSquare,
   Power,
@@ -25,12 +27,14 @@ import Candidates from './pages/Candidates'
 import Foresight from './pages/Foresight'
 import Approvals from './pages/Approvals'
 import ActivityLog from './pages/Activity'
+import LearningsPage from './pages/Learnings'
+import StrategiesPage from './pages/Strategies'
 import Chat from './pages/Chat'
 import SettingsPage from './pages/Settings'
 import PhonePage from './pages/Phone'
 import { Badge, Button, fmtPct, fmtUsd, timeAgo } from './ui'
 
-type NavKey = 'overview' | 'positions' | 'candidates' | 'foresight' | 'approvals' | 'activity' | 'chat' | 'phone' | 'settings'
+type NavKey = 'overview' | 'positions' | 'candidates' | 'foresight' | 'approvals' | 'activity' | 'learnings' | 'strategies' | 'chat' | 'phone' | 'settings'
 
 const NAV: { key: NavKey; label: string; icon: React.ComponentType<any>; desc: string }[] = [
   { key: 'overview', label: 'Overview', icon: LayoutDashboard, desc: 'Equity, goal progress, daily results and live status' },
@@ -39,6 +43,8 @@ const NAV: { key: NavKey; label: string; icon: React.ComponentType<any>; desc: s
   { key: 'foresight', label: 'Foresight', icon: TrendingUp, desc: 'Compound earning projections: real target vs playground scenarios' },
   { key: 'approvals', label: 'Approvals', icon: ShieldCheck, desc: 'Risky moves waiting for your decision' },
   { key: 'activity', label: 'Activity', icon: Activity, desc: 'Every decision, order and audit event' },
+  { key: 'learnings', label: 'Learnings', icon: Lightbulb, desc: 'One plain-language lesson per day, generated from the live logs' },
+  { key: 'strategies', label: 'Strategies', icon: FlaskConical, desc: 'Daily generated strategy candidates, benchmarks and activation' },
   { key: 'chat', label: 'Chat', icon: MessageSquare, desc: 'Steer the bot’s settings in natural language' },
   { key: 'phone', label: 'Phone', icon: Smartphone, desc: 'Phone access for alerts, approvals and push — over Tailscale Serve or a private HTTPS tunnel' },
   { key: 'settings', label: 'Settings', icon: SettingsIcon, desc: 'Goal, autonomy policy, risk caps, universe and LLM' }
@@ -315,6 +321,8 @@ export default function App() {
           {nav === 'foresight' ? <Foresight state={state} /> : null}
           {nav === 'approvals' ? <Approvals state={state} refresh={refresh} /> : null}
           {nav === 'activity' ? <ActivityLog state={state} /> : null}
+          {nav === 'learnings' ? <LearningsPage /> : null}
+          {nav === 'strategies' ? <StrategiesPage /> : null}
           {nav === 'chat' ? <Chat state={state} refresh={refresh} /> : null}
           {nav === 'phone' ? <PhonePage /> : null}
           {nav === 'settings' ? <SettingsPage state={state} refresh={refresh} /> : null}

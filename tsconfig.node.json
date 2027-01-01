@@ -18,6 +18,7 @@
     "src/main/**/*.ts",
     "src/preload/**/*.ts",
     "src/shared/**/*.ts",
+    "src/replay/**/*.ts",
     "tests/**/*.ts",
     "electron.vite.config.ts"
   ]

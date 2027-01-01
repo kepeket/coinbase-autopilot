@@ -2,7 +2,8 @@ import { affordableQty, targetPriceForNet } from '../../shared/fees'
 import { STABLECOINS } from '../../shared/defaults'
 import { ceilToIncrement, floorToIncrement } from '../../shared/money'
 import { entryRiskPerUnit, isDustPosition, summarizeSleeveRisk } from '../../shared/positions'
-import { isTrendRisingOverCycles, type MarkSample } from '../../shared/trend'
+import { isCandidateRiskOff, isTrendRisingOverCycles, type MarkSample } from '../../shared/trend'
+import { computeEntryLimit } from '../../shared/entry'
 import type { Candidate, DayState, FeeRates, Intent, OrderView, PositionView, ProductInfo, Settings } from '../../shared/types'
 
 export interface StrategyInput {
@@ -18,8 +19,6 @@ export interface StrategyInput {
   pendingKeys: Set<string>
   /** epoch ms; new entries/adds are skipped while now < cooldownUntil */
   cooldownUntil?: number
-  /** overall market risk-off (e.g. BTC below 1h EMA50): new entries paused */
-  marketRiskOff?: boolean
   /** average absolute 30s mark move in % per product (from the monitor tick sampler) */
   swingPctByProduct?: Record<string, number>
   /** recent mark samples per product (from the monitor tick sampler) for winner-extension trend checks */
@@ -203,8 +202,7 @@ export class StrategyEngine {
         !STABLECOINS.has(p.product.split('-')[0]) &&
         !isDustPosition(p, products.get(p.product))
     ).length
-    const coolingDown =
-      (!!input.cooldownUntil && input.now < input.cooldownUntil) || !!input.marketRiskOff || day.floorTriggered
+    const coolingDown = (!!input.cooldownUntil && input.now < input.cooldownUntil) || day.floorTriggered
     const hvShare = Math.max(0, Number(caps.highVolSharePct) || 0)
     const maxPositionValueUsdc = (input.equity * caps.maxPositionPct) / 100
     // A new position gets one normal-equity slot: risky-equity bucket is carved out first, then
@@ -244,6 +242,7 @@ export class StrategyEngine {
       for (const c of input.candidates) {
         if (c.score < caps.minScore) break
         if (held.has(c.product) || openBuyProducts.has(c.product)) continue
+        if (isCandidateRiskOff(c)) continue
         if (input.pendingKeys.has(`entry.new:${c.product}`)) continue
         if (c.flags.includes('wide-stop') || c.flags.includes('parabolic')) continue
         const atr4 = Number(c.metrics.atrPct4h) || 0
@@ -262,7 +261,15 @@ export class StrategyEngine {
         if (!prod) continue
         const priceInc = prod.price_increment || '0.000001'
         const baseInc = prod.base_increment || '1'
-        const entry = floorToIncrement(c.proposal.entry, priceInc)
+        const entry = computeEntryLimit({
+          mode: caps.entryPriceMode,
+          bid: c.bid ?? c.proposal.entry,
+          ask: c.ask,
+          priceInc,
+          fallback: floorToIncrement(c.proposal.entry, priceInc)
+        })
+        const takeProfit = c.proposal.takeProfit
+        if (!(entry > 0) || !(entry < takeProfit)) continue
         const stop = c.proposal.stop
         let size = affordableQty(budget, entry, fees.maker, baseInc)
         if (route === 'highVol') {
@@ -279,7 +286,6 @@ export class StrategyEngine {
         if (size < baseMin) continue
         if (size * entry < quoteMin) continue
         const notional = size * entry
-        const takeProfit = c.proposal.takeProfit
         intents.push({
           kind: 'entry.new',
           product: c.product,
@@ -314,6 +320,7 @@ export class StrategyEngine {
           if (STABLECOINS.has(p.product.split('-')[0])) return false
           if (!products.has(p.product) || isDustPosition(p, products.get(p.product))) return false
           if (openBuyProducts.has(p.product)) return false
+          if (isCandidateRiskOff(candidateByProduct.get(p.product))) return false
           if (input.pendingKeys.has(`position.add:${p.product}`)) return false
           if (intents.some((i) => i.product === p.product)) return false
           if (!isTrendRisingOverCycles(input.markSamplesByProduct?.[p.product], input.now, settings.cycleMinutes)) return false
@@ -325,9 +332,18 @@ export class StrategyEngine {
         if (!prod) continue
         const priceInc = prod.price_increment || '0.000001'
         const baseInc = prod.base_increment || '1'
-        const entry = floorToIncrement(p.mark!, priceInc)
+        const addCandidate = candidateByProduct.get(p.product)
+        const markBid = floorToIncrement(p.mark!, priceInc)
+        const nearAsk = computeEntryLimit({
+          mode: caps.entryPriceMode,
+          bid: p.mark!,
+          ask: addCandidate?.ask,
+          priceInc,
+          fallback: markBid
+        })
         const stop = p.stopPrice!
         const tp = p.tpPrice!
+        const entry = nearAsk > stop && nearAsk < tp ? nearAsk : markBid
         if (!(entry > stop && entry < tp)) continue
         const currentValue = Number.isFinite(p.marketValue) && p.marketValue > 0 ? p.marketValue : p.qty * p.mark!
         const room = maxPositionValueUsdc - currentValue

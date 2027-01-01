@@ -1,0 +1,72 @@
+{
+  "id": "2027-01-01T00-44-14-627Z-experiment-goal-lock-v1-d0449a7e116c",
+  "createdAt": "2027-01-01T00:44:14.627Z",
+  "label": "experiment-goal-lock-v1",
+  "hash": "d0449a7e116c",
+  "note": "replay-only strategy experiment goal-lock-v1",
+  "settings": {
+    "goalType": "pct",
+    "goalValue": 6,
+    "cycleMinutes": 5,
+    "monitorSeconds": 30,
+    "mode": "live",
+    "killSwitch": false,
+    "universe": {
+      "includeMajors": true,
+      "minVolumeUsd": 1000000,
+      "maxSpreadBps": 15,
+      "excludeStablecoins": true
+    },
+    "llm": {
+      "enabled": true,
+      "model": "opencode-go/deepseek-v4.1-flash",
+      "classifyEnabled": true
+    },
+    "policy": {
+      "matrix": {
+        "entry.new": "auto",
+        "position.add": "auto",
+        "tp.set": "auto",
+        "stop.ratchet": "auto",
+        "protect.position": "auto",
+        "exit.market": "auto",
+        "exit.toUsdc": "auto",
+        "policy.change": "approval",
+        "resume_after_breaker": "auto"
+      },
+      "caps": {
+        "maxPositions": 12,
+        "maxPositionPct": 100,
+        "dailyLossPct": 100,
+        "cooldownMinutes": 0,
+        "maxOrderUsdc": 0,
+        "autoEntryMaxUsdc": 0,
+        "minScore": 60,
+        "minRiskReward": 1.3,
+        "tpAtrMult": 2,
+        "tpTrailPct": 0.01,
+        "highVolSharePct": 0,
+        "highVolMinRR": 0.7,
+        "highVolAtrPct": 3,
+        "highVolScoreMin": 85,
+        "highVolAutoApprove": true,
+        "trailAtrMult": 1.5,
+        "trailMinPct": 0.02,
+        "trailMaxPct": 0.05,
+        "swingTrailMult": 1.5,
+        "swingTrailMinPct": 0.01,
+        "swingTrailMaxPct": 0.02,
+        "trailPct": 0.08,
+        "trailMinStepPct": 0.001,
+        "trailThrottleSec": 0,
+        "limitGapPct": 0.015
+      },
+      "overdrive": {
+        "trailFactor": 0.5,
+        "sizeFactor": 0.5,
+        "floorEnabled": false,
+        "floorCushionPct": 0.0025
+      }
+    }
+  }
+}

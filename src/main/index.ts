@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Notification, safeStorage, shell } from 'electron'
+import { app, BrowserWindow, Notification, powerMonitor, safeStorage, shell } from 'electron'
 import { existsSync, mkdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { Db } from './db'
@@ -225,7 +225,7 @@ if (!gotLock) {
     const dbPath = join(app.getPath('userData'), 'trader.db')
     db = new Db(dbPath)
     const adapter = new CoinbaseCliAdapter()
-    bot = new Bot(db, adapter, notifyRenderer, { liveAllowed })
+    bot = new Bot(db, adapter, notifyRenderer, { liveAllowed, strategiesDir: join(userDataDir, 'strategies') })
 
     updater = new Updater({
       userDataDir,
@@ -246,7 +246,15 @@ if (!gotLock) {
       port: companionPort,
       isDev,
       secretCodec: createSecretCodec(),
-      onError: (message) => console.error('[companion]', message)
+      onError: (message) => console.error('[companion]', message),
+      onTunnelNotify: (title, body) => {
+        if (!Notification.isSupported()) return
+        try {
+          new Notification({ title, body }).show()
+        } catch {
+          /* ignore */
+        }
+      }
     })
 
     registerIpc({
@@ -264,11 +272,20 @@ if (!gotLock) {
       relaunch: () => {
         app.relaunch()
         app.quit()
-      }
+      },
+      learningsDir: join(userDataDir, 'learnings'),
+      strategiesDir: join(userDataDir, 'strategies')
     })
     createWindow()
     bot.start()
     void companion.init()
+    // Recover the phone tunnel right after sleep/idle or lock/unlock instead of waiting for the next probe.
+    try {
+      powerMonitor.on('resume', () => companion?.handleSystemResume())
+      powerMonitor.on('unlock-screen', () => companion?.handleSystemResume())
+    } catch {
+      /* ignore */
+    }
 
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow()

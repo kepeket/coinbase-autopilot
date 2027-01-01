@@ -4,6 +4,8 @@ import type { Adapter } from './coinbase/adapter'
 import type { Db } from './db'
 import type { CompanionManager } from './companion/manager'
 import type { AppInfo } from '../shared/types'
+import { listLearnings } from './learnings'
+import { BUILTIN_ID, readBench, readCode, readRegistry } from './services/strategy-store'
 
 function wrap<T extends (...args: any[]) => any>(fn: T) {
   return async (...args: Parameters<T>) => {
@@ -22,6 +24,8 @@ export function registerIpc(opts: {
   companion: CompanionManager
   appInfo: () => AppInfo
   relaunch: () => void
+  learningsDir: string
+  strategiesDir: string
 }): void {
   const { bot, adapter, companion } = opts
 
@@ -149,4 +153,58 @@ export function registerIpc(opts: {
   ipcMain.handle('companion:createPairing', wrap(() => companion.createPairing()))
   ipcMain.handle('companion:revokeDevice', wrap((_e: any, id: string) => companion.revokeDevice(String(id))))
   ipcMain.handle('companion:testPush', wrap(() => companion.testPush()))
+  ipcMain.handle(
+    'companion:restartTunnel',
+    wrap(async () => {
+      const tunnel = companion.restartTunnel()
+      const status = await companion.status()
+      return { ...status, tunnel }
+    })
+  )
+
+  // Daily learnings: read-only timeline of lessons published by the scheduled offline job.
+  ipcMain.handle('learnings:list', wrap(() => listLearnings(opts.learningsDir)))
+
+  // Generated strategies: versioned files + benchmarks written by the daily offline job.
+  ipcMain.handle(
+    'strategies:list',
+    wrap(() => {
+      const reg = readRegistry(opts.strategiesDir)
+      return {
+        dir: opts.strategiesDir,
+        activeId: reg.activeId || BUILTIN_ID,
+        entries: reg.entries,
+        runtime: bot.strategyStatus()
+      }
+    })
+  )
+  ipcMain.handle(
+    'strategies:detail',
+    wrap((_e: any, id: string) => {
+      const reg = readRegistry(opts.strategiesDir)
+      const entry = reg.entries.find((x) => x.id === String(id))
+      if (!entry) throw new Error(`Strategy ${id} was not found`)
+      return {
+        activeId: reg.activeId || BUILTIN_ID,
+        entry,
+        bench: readBench(opts.strategiesDir, entry),
+        code: entry.id === BUILTIN_ID ? null : readCode(opts.strategiesDir, entry)
+      }
+    })
+  )
+  ipcMain.handle(
+    'strategies:activate',
+    wrap((_e: any, id: string) => {
+      const result = bot.activateStrategy(String(id))
+      if (!result.ok) throw new Error(result.message)
+      const reg = readRegistry(opts.strategiesDir)
+      return {
+        result,
+        dir: opts.strategiesDir,
+        activeId: reg.activeId || BUILTIN_ID,
+        entries: reg.entries,
+        runtime: bot.strategyStatus()
+      }
+    })
+  )
 }

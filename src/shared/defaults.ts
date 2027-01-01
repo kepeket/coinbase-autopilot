@@ -41,7 +41,9 @@ export function createDefaultPolicy(): Policy {
       trailPct: 0.08,
       trailMinStepPct: 0.005,
       trailThrottleSec: 30,
-      limitGapPct: 0.015
+      limitGapPct: 0.015,
+      entryPriceMode: 'nearAsk',
+      entryOrderTtlMinutes: 2
     },
     overdrive: { trailFactor: 0.5, sizeFactor: 0.5, floorEnabled: true, floorCushionPct: 0.0025 }
   }

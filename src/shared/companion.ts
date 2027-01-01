@@ -26,6 +26,35 @@ export interface CompanionTailscaleStatus {
 
 export type CompanionPublicUrlSource = 'tailscale' | 'custom'
 
+export type CompanionTunnelState = 'off' | 'starting' | 'running' | 'degraded' | 'restarting' | 'unavailable'
+
+/** App-supervised ngrok tunnel state (watchdog health probes + automatic restarts). */
+export interface CompanionTunnelStatus {
+  /** true when the app is supervising an ngrok agent for the current custom URL */
+  managed: boolean
+  /** true when an externally started ngrok agent is currently serving the URL and being watched */
+  external?: boolean
+  state: CompanionTunnelState
+  url?: string
+  port?: number
+  pid?: number
+  binPath?: string
+  startedAt?: string
+  lastProbeAt?: string
+  lastProbeOk?: boolean
+  lastProbeStatus?: number | null
+  lastProbeError?: string
+  /** True when the probe got an auth-gate redirect (still proves the tunnel edge is online). */
+  authGatedProbe?: boolean
+  consecutiveFailures: number
+  restarts: number
+  lastError?: string
+  lastExitAt?: string
+  lastExitCode?: number | null
+  nextRestartAt?: string
+  logTail?: string[]
+}
+
 export interface CompanionStatus {
   enabled: boolean
   running: boolean
@@ -46,6 +75,8 @@ export interface CompanionStatus {
   pushSubscriptions: number
   vapidPublicKey?: string
   lastError?: string
+  /** Supervisor status for the custom ngrok tunnel (watchdog + auto-restart) */
+  tunnel: CompanionTunnelStatus
 }
 
 export interface CompanionPairing {

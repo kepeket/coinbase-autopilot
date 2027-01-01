@@ -18,3 +18,7 @@ CLAUDE.md
 *.sqlite3
 *.pem
 *.key
+logs/
+reports/.last-*
+reports/.*.lock/
+reports/experiments/*.json

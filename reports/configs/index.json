@@ -1,0 +1,26 @@
+[
+  {
+    "id": "2027-01-01T01-01-49-020Z-recommended-33e6080a2cae",
+    "createdAt": "2027-01-01T01:01:49.020Z",
+    "label": "recommended",
+    "hash": "33e6080a2cae",
+    "date": "2026-12-31",
+    "parentHash": "568665d2d627",
+    "note": "recommended by daily review 2026-12-31 (3 change(s))"
+  },
+  {
+    "id": "2027-01-01T01-01-49-019Z-current-568665d2d627",
+    "createdAt": "2027-01-01T01:01:49.019Z",
+    "label": "current",
+    "hash": "568665d2d627",
+    "date": "2026-12-31",
+    "note": "settings in use when this daily review ran"
+  },
+  {
+    "id": "2027-01-01T00-44-14-627Z-experiment-goal-lock-v1-d0449a7e116c",
+    "createdAt": "2027-01-01T00:44:14.627Z",
+    "label": "experiment-goal-lock-v1",
+    "hash": "d0449a7e116c",
+    "note": "replay-only strategy experiment goal-lock-v1"
+  }
+]

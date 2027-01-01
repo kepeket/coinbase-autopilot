@@ -109,7 +109,7 @@ export default function PhonePage() {
         setMsg({
           tone: res.customPublicUrl ? 'ok' : 'info',
           text: res.customPublicUrl
-            ? 'Custom tunnel URL saved. Pairing links and phone access now use this hostname.'
+            ? 'Custom tunnel URL saved. Pairing links and phone access now use this hostname; an ngrok domain is started and watched by the app automatically.'
             : 'Custom tunnel URL cleared. Phone access uses Tailscale Serve when available.'
         })
       }
@@ -205,6 +205,23 @@ export default function PhonePage() {
     }
   }
 
+  async function restartTunnel() {
+    setBusy('restart-tunnel')
+    setMsg(null)
+    try {
+      const res: any = await window.api.companion.restartTunnel()
+      if (res?.error) setMsg({ tone: 'err', text: res.error })
+      else {
+        setStatus(res)
+        setMsg({ tone: 'info', text: 'Tunnel restart requested. The watchdog will report the new state in a few seconds.' })
+      }
+    } catch (e: any) {
+      setMsg({ tone: 'err', text: errText(e) })
+    } finally {
+      setBusy(null)
+    }
+  }
+
   async function copy(text: string, key: string) {
     try {
       await navigator.clipboard.writeText(text)
@@ -232,6 +249,18 @@ export default function PhonePage() {
     tunnelValue && /^https:\/\/[^\s]+$/i.test(tunnelValue)
       ? `ngrok http ${status.port} --url ${tunnelValue}`
       : `ngrok http ${status.port} --url https://<your-reserved-domain>`
+  const tunnel = status.tunnel
+  const tunnelIsNgrok = /(^|\.)ngrok(-free)?\.(app|dev|io)$/i.test((() => { try { return new URL(status.customPublicUrl || '').hostname } catch { return '' } })())
+  const tunnelLabel: Record<string, string> = {
+    off: tunnelIsNgrok ? 'Waiting for phone access' : 'Not managed',
+    starting: 'Starting…',
+    running: tunnel.external ? 'Running · watched' : 'Running · app-managed',
+    degraded: 'Degraded — probing',
+    restarting: 'Restarting…',
+    unavailable: 'ngrok CLI missing'
+  }
+  const tunnelTone: 'green' | 'red' | 'amber' | 'blue' | 'slate' =
+    tunnel.state === 'running' ? 'green' : tunnel.state === 'unavailable' ? 'red' : tunnel.state === 'restarting' || tunnel.state === 'degraded' ? 'amber' : tunnel.state === 'starting' ? 'blue' : 'slate'
   const pairingActive = pairing && new Date(pairing.expiresAt).getTime() > now
   const pairingRemaining = pairing ? new Date(pairing.expiresAt).getTime() - now : 0
   const msgCls = msg?.tone === 'ok' ? 'border-emerald-400/25 bg-emerald-500/10 text-emerald-200' : msg?.tone === 'err' ? 'border-rose-400/25 bg-rose-500/10 text-rose-200' : 'border-sky-400/25 bg-sky-500/10 text-sky-200'
@@ -433,7 +462,7 @@ export default function PhonePage() {
                 <Badge tone={usingCustom ? 'amber' : 'slate'}>{usingCustom ? 'Active for phone access' : status.customPublicUrl ? 'Saved · inactive' : 'Optional'}</Badge>
               </div>
               <div className="mt-0.5 max-w-3xl text-[11px] leading-relaxed text-slate-500">
-                Use this when Tailscale conflicts with a corporate VPN. The tunnel agent runs outbound-only on this Mac — no VPN interface, no router port. The saved URL becomes the pairing host and the only extra hostname the companion accepts. Tailscale Serve stays the more private choice when it is available.
+                Use this when Tailscale conflicts with a corporate VPN. This agent runs outbound-only on this Mac — no VPN interface, no router port. The saved URL becomes the pairing host and the only extra hostname the companion accepts. For an ngrok reserved domain the app supervises the agent itself (auto-start, /api/health probes, automatic restarts after crashes/idle, immediate recovery on wake). Tailscale Serve stays the more private choice when it is available.
               </div>
             </div>
           </div>
@@ -481,23 +510,79 @@ export default function PhonePage() {
           </div>
 
           <div className="rounded-xl border border-white/[0.06] bg-black/20 p-3">
-            <div className="text-[11px] font-medium text-slate-300">ngrok quick start</div>
-            <ol className="mt-2 space-y-1.5 text-[11px] leading-relaxed text-slate-500">
-              <li><strong className="text-slate-300">1.</strong> Sign in at ngrok.com → <strong className="text-slate-300">Domains</strong> (Cloud Edge) and reserve a free static domain, e.g. <code className="font-mono text-slate-400">autopilot-xxx.ngrok-free.app</code>. A custom domain also works.</li>
-              <li><strong className="text-slate-300">2.</strong> Install the agent and authenticate once: <code className="font-mono text-slate-400">brew install --cask ngrok</code> then <code className="font-mono text-slate-400">ngrok config add-authtoken &lt;token&gt;</code> (token from the ngrok dashboard).</li>
-              <li><strong className="text-slate-300">3.</strong> Paste the domain above and save it, then keep the tunnel running:</li>
-            </ol>
-            <div className="mt-2 rounded-lg border border-white/[0.06] bg-black/35 p-2">
-              <div className="flex items-start justify-between gap-2">
-                <pre className="min-w-0 flex-1 overflow-x-auto whitespace-pre-wrap break-all font-mono text-[10px] leading-relaxed text-slate-200">{tunnelCommand}</pre>
-                <button onClick={() => void copy(tunnelCommand, 'ngrok')} className="shrink-0 rounded p-1 text-slate-400 hover:bg-white/[0.06] hover:text-slate-200" title="Copy command">
-                  {copied === 'ngrok' ? <CheckCircle2 size={13} className="text-emerald-400" /> : <Copy size={13} />}
-                </button>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-[11px] font-medium text-slate-300">Tunnel supervisor</div>
+              <Badge tone={tunnelTone}>{tunnelLabel[tunnel.state] || tunnel.state}</Badge>
+            </div>
+            <div className="mt-2 space-y-1 text-[11px] leading-relaxed text-slate-500">
+              {tunnelIsNgrok ? (
+                <div>
+                  The app starts the ngrok agent itself when phone access is on, probes <code className="font-mono text-slate-400">/api/health</code> every 15s, and restarts automatically on crashes or failed probes. After laptop sleep/wake it probes and recovers immediately.
+                </div>
+              ) : (
+                <div>App supervision covers saved ngrok reserved domains. For other tunnels (Cloudflare, etc.) run the agent separately and keep it pointed at port {status.port}.</div>
+              )}
+              {tunnel.external ? (
+                <div className="mt-1 rounded-lg border border-sky-400/20 bg-sky-500/[0.07] px-2.5 py-1.5 text-[10px] leading-relaxed text-sky-200/85">
+                  An ngrok agent started outside the app is serving this URL. The watchdog is monitoring it and will start its own managed agent automatically if it stops responding.
+                </div>
+              ) : null}
+              {tunnel.managed ? (
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 pt-1 text-[10px] text-slate-500">
+                  {tunnel.pid ? <span>pid {tunnel.pid}</span> : null}
+                  {tunnel.lastProbeAt ? (
+                    <span>
+                      last probe {timeAgo(tunnel.lastProbeAt)} · {tunnel.lastProbeOk ? (tunnel.authGatedProbe ? 'ok (auth-gated)' : 'ok') : `fail (${tunnel.lastProbeError || 'no response'})`}
+                    </span>
+                  ) : (
+                    <span>waiting for first probe…</span>
+                  )}
+                  <span>restarts {tunnel.restarts}</span>
+                  {tunnel.nextRestartAt ? <span>next retry {new Date(tunnel.nextRestartAt).toLocaleTimeString()}</span> : null}
+                </div>
+              ) : null}
+              {tunnel.lastError ? (
+                <div className="mt-1 rounded-lg border border-rose-400/20 bg-rose-500/[0.07] px-2.5 py-1.5 text-[10px] text-rose-200">{tunnel.lastError}</div>
+              ) : null}
+              {tunnel.logTail?.length ? (
+                <details className="mt-1">
+                  <summary className="cursor-pointer text-[10px] text-slate-500 hover:text-slate-300">Recent ngrok log</summary>
+                  <pre className="mt-1 max-h-28 overflow-auto rounded-md bg-black/40 px-2 py-1.5 font-mono text-[10px] leading-relaxed text-slate-400">{tunnel.logTail.join('\n')}</pre>
+                </details>
+              ) : null}
+              {tunnel.managed || tunnelIsNgrok ? (
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void restartTunnel()}
+                    disabled={busy === 'restart-tunnel' || !tunnel.managed || Boolean(tunnel.external)}
+                    title={tunnel.external ? 'Stop the external ngrok process first to let the app manage it' : 'Restart the app-managed ngrok tunnel'}
+                  >
+                    {busy === 'restart-tunnel' ? <RefreshCw size={13} className="animate-spin" /> : <RefreshCw size={13} />} Restart tunnel
+                  </Button>
+                </div>
+              ) : null}
+            </div>
+            <details className="mt-3">
+              <summary className="cursor-pointer text-[10px] text-slate-500 hover:text-slate-300">ngrok setup (install + authenticate once) and manual command</summary>
+              <ol className="mt-2 space-y-1.5 text-[11px] leading-relaxed text-slate-500">
+                <li><strong className="text-slate-300">1.</strong> Sign in at ngrok.com → <strong className="text-slate-300">Domains</strong> (Cloud Edge) and reserve a free static domain, e.g. <code className="font-mono text-slate-400">autopilot-xxx.ngrok-free.app</code>. A custom domain also works.</li>
+                <li><strong className="text-slate-300">2.</strong> Install the agent and authenticate once: <code className="font-mono text-slate-400">brew install --cask ngrok</code> then <code className="font-mono text-slate-400">ngrok config add-authtoken &lt;token&gt;</code> (token from the ngrok dashboard).</li>
+                <li><strong className="text-slate-300">3.</strong> Paste the domain above, save it, and enable Phone access — the app starts and watches the tunnel for you. Manual command if you ever need it:</li>
+              </ol>
+              <div className="mt-2 rounded-lg border border-white/[0.06] bg-black/35 p-2">
+                <div className="flex items-start justify-between gap-2">
+                  <pre className="min-w-0 flex-1 overflow-x-auto whitespace-pre-wrap break-all font-mono text-[10px] leading-relaxed text-slate-200">{tunnelCommand}</pre>
+                  <button onClick={() => void copy(tunnelCommand, 'ngrok')} className="shrink-0 rounded p-1 text-slate-400 hover:bg-white/[0.06] hover:text-slate-200" title="Copy command">
+                    {copied === 'ngrok' ? <CheckCircle2 size={13} className="text-emerald-400" /> : <Copy size={13} />}
+                  </button>
+                </div>
               </div>
-            </div>
-            <div className="mt-2 text-[10px] leading-relaxed text-slate-600">
-              Keep the command on port {status.port}. If the laptop sleeps or ngrok stops, the phone loses access. Changing ngrok domains changes the PWA origin, so reinstall/re-enable notifications after switching.
-            </div>
+              <div className="mt-2 text-[10px] leading-relaxed text-slate-600">
+                Do not run the manual command while the app-managed tunnel is running — both would try to claim the same reserved domain. Changing ngrok domains changes the PWA origin, so reinstall/re-enable notifications after switching.
+              </div>
+            </details>
           </div>
         </div>
       </Card>

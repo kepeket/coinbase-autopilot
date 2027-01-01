@@ -1,6 +1,6 @@
 {
   "name": "coinbase-trader-autopilot",
-  "version": "0.9.21",
+  "version": "0.9.25",
   "private": true,
   "description": "Autonomous trading bot desktop app for Coinbase Advanced Trade (spot/USDC) with daily goal, risk policy, approvals and LLM assistant.",
   "type": "module",
@@ -15,6 +15,13 @@
     "start": "electron-vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json && tsc --noEmit -p tsconfig.mobile.json",
     "test": "vitest run",
+    "replay:build": "rolldown src/replay/cli.ts --format esm --platform node --file out/replay/cli.mjs",
+    "replay": "npm run replay:build --silent && node out/replay/cli.mjs",
+    "replay:backfill": "npm run replay:build --silent && node out/replay/cli.mjs backfill",
+    "daily-review": "npm run replay:build --silent && node out/replay/cli.mjs daily-review",
+    "learnings": "npm run replay:build --silent && node out/replay/cli.mjs learnings",
+    "strategies": "npm run replay:build --silent && node out/replay/cli.mjs strategies",
+    "experiment": "npm run replay:build --silent && node out/replay/cli.mjs experiment",
     "package": "electron-builder",
     "icon": "bash scripts/make-icon.sh",
     "release": "node scripts/release.mjs"

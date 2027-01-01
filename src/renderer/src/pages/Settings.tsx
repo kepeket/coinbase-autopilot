@@ -369,9 +369,30 @@ export default function SettingsPage({ state, refresh }: { state: DashboardState
           <NumField label="Trail min step (%)" value={Number((caps.trailMinStepPct * 100).toFixed(3))} step={0.25} min={0.1} max={50} onChange={(v) => mut((d) => { d.policy.caps.trailMinStepPct = v / 100 })} />
           <NumField label="Trail throttle (seconds)" value={caps.trailThrottleSec} step={5} min={0} onChange={(v) => mut((d) => { d.policy.caps.trailThrottleSec = v })} />
           <NumField label="Stop limit gap (%)" hint="limit below stop trigger" value={Number((caps.limitGapPct * 100).toFixed(3))} step={0.25} min={0} max={50} onChange={(v) => mut((d) => { d.policy.caps.limitGapPct = v / 100 })} />
+          <NumField
+            label="Cancel unfilled entry after (min)"
+            hint="0 = never · checked every monitor tick (30s)"
+            value={Number(caps.entryOrderTtlMinutes ?? 2)}
+            step={0.5}
+            min={0}
+            max={60}
+            onChange={(v) => mut((d) => { d.policy.caps.entryOrderTtlMinutes = Math.max(0, Number(v) || 0) })}
+          />
+          <div>
+            <div className="mb-1 text-xs font-medium text-slate-300">Entry pricing</div>
+            <select
+              value={caps.entryPriceMode || 'nearAsk'}
+              onChange={(e) => mut((d) => { d.policy.caps.entryPriceMode = e.target.value as 'bid' | 'nearAsk' })}
+              className="w-full rounded-lg border border-white/10 bg-black/50 px-2 py-1.5 text-xs text-slate-100 outline-none"
+            >
+              <option value="nearAsk">Near ask (post-only, faster fill)</option>
+              <option value="bid">Best bid (passive)</option>
+            </select>
+            <div className="mt-1 text-[10px] text-slate-500">nearAsk = one tick below best ask, still maker/post-only; never crosses the spread.</div>
+          </div>
         </div>
         <div className="mt-3 text-[11px] leading-relaxed text-slate-500">
-          Cooldown pauses <strong className="text-slate-300">new entries/adds only</strong> after the daily loss breaker or overdrive floor breach — ordinary stop-loss fills no longer lock the bot out. New entries are also paused while BTC-USDC is below its 1h EMA50 (market risk-off) and resume automatically when it reclaims it.
+          Cooldown pauses <strong className="text-slate-300">new entries/adds only</strong> after the daily loss breaker or overdrive floor breach — ordinary stop-loss fills no longer lock the bot out. Each product is paused individually while its own price is below its 1h EMA50 (per-product risk-off) and resumes automatically when it reclaims it — other products can still enter.
           New positions are sized to <strong className="text-slate-300">(equity − risky bucket) ÷ max open positions</strong> (currently about {fmtUsd(newPositionCapUsdc)}), not the full {caps.maxPositionPct}% cap. A winning position (in profit and with its mark rising over the last 3 cycles) can add one slot-sized chunk per cycle up to <strong className="text-slate-300">{caps.maxPositionPct}% of equity</strong> ({fmtUsd(maxPositionValueUsdc)}).
           The entry target is independent of the daily goal: <strong className="text-slate-300">{caps.tpAtrMult}× ATR(4h)</strong>, gated at R:R ≥ {caps.minRiskReward}; the take-profit then ratchets up with price, staying {Number((caps.tpTrailPct * 100).toFixed(2))}% above the mark{caps.tpTrailPct > 0 ? '' : ' (off)'}.
           The trailing stop tracks <strong className="text-slate-300">{caps.trailAtrMult}× ATR(1h)</strong>, clamped to {Number((caps.trailMinPct * 100).toFixed(1))}%–{Number((caps.trailMaxPct * 100).toFixed(1))}% below the high-water mark; on live positions it is tightened to the <strong className="text-slate-300">{caps.swingTrailMult}× average 30s swing</strong> ({Number((caps.swingTrailMinPct * 100).toFixed(2))}%–{Number((caps.swingTrailMaxPct * 100).toFixed(2))}%) measured over the last 10 minutes and checked every monitor tick (30s). Once it would move above entry it locks at least the fee-inclusive break-even price.
@@ -423,7 +444,7 @@ export default function SettingsPage({ state, refresh }: { state: DashboardState
           <div>
             <div className="text-xs font-medium text-slate-200">Auto-approve new orders from this bucket</div>
             <div className="mt-0.5 text-[10px] leading-relaxed text-slate-500">
-              When “Open new position” is set to <span className="text-amber-300">approval</span>, new entries routed through this bucket execute without waiting in Approvals. They still cannot exceed the bucket, max positions, cooldown, market risk-off gate or order caps; “forbidden” always stays forbidden.
+              When “Open new position” is set to <span className="text-amber-300">approval</span>, new entries routed through this bucket execute without waiting in Approvals. They still cannot exceed the bucket, max positions, cooldown, per-product 1h EMA50 risk-off gate or order caps; “forbidden” always stays forbidden.
               {caps.highVolAutoApprove !== true ? <span className="text-amber-300"> Currently OFF — risky entries wait for approval until you enable this.</span> : null}
             </div>
           </div>

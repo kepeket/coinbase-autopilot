@@ -14,10 +14,12 @@ export interface RiskContext {
   products: Map<string, ProductInfo>
   /** epoch ms; blocks new entry/add intents while active */
   cooldownUntil?: number
-  /** overall market risk-off (BTC below 1h EMA50): blocks new entries/adds */
-  marketRiskOff?: boolean
+  /** products whose own price is below their 1h EMA50: blocks new entries/adds for those products */
+  riskOffProducts?: ReadonlySet<string>
   /** overdrive floor already triggered today: entries/adds paused until next UTC day */
   floorTriggered?: boolean
+  /** epoch ms reference time for cooldown checks (defaults to Date.now(); replay passes the sim clock) */
+  now?: number
 }
 
 export interface RiskResult {
@@ -45,11 +47,12 @@ export class RiskService {
       case 'entry.new':
       case 'position.add': {
         if (!product) return forbid('missing product')
-        if (ctx.cooldownUntil && Date.now() < ctx.cooldownUntil) {
+        const now = ctx.now ?? Date.now()
+        if (ctx.cooldownUntil && now < ctx.cooldownUntil) {
           return forbid(`cooldown active until ${new Date(ctx.cooldownUntil).toISOString().slice(11, 16)} UTC`)
         }
-        if (ctx.marketRiskOff) return forbid('market risk-off: BTC-USDC below its 1h EMA50')
         if (ctx.floorTriggered) return forbid('overdrive floor triggered — trading paused for the rest of the day')
+        if (product && ctx.riskOffProducts?.has(product)) return forbid(`market risk-off: ${product} below its 1h EMA50`)
         const prod = ctx.products.get(product)
         if (!prod) return forbid(`unknown product ${product}`)
         const priceInc = Number(prod.price_increment)

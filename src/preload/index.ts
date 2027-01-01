@@ -44,6 +44,14 @@ const api = {
   chart: {
     get: (product: string, granularity: string) => ipcRenderer.invoke('chart:get', product, granularity)
   },
+  learnings: {
+    list: () => ipcRenderer.invoke('learnings:list')
+  },
+  strategies: {
+    list: () => ipcRenderer.invoke('strategies:list'),
+    detail: (id: string) => ipcRenderer.invoke('strategies:detail', id),
+    activate: (id: string) => ipcRenderer.invoke('strategies:activate', id)
+  },
   companion: {
     status: () => ipcRenderer.invoke('companion:status'),
     setEnabled: (enabled: boolean) => ipcRenderer.invoke('companion:setEnabled', enabled),
@@ -51,7 +59,8 @@ const api = {
     setPublicUrl: (url: string | null) => ipcRenderer.invoke('companion:setPublicUrl', url),
     createPairing: () => ipcRenderer.invoke('companion:createPairing'),
     revokeDevice: (id: string) => ipcRenderer.invoke('companion:revokeDevice', id),
-    testPush: () => ipcRenderer.invoke('companion:testPush')
+    testPush: () => ipcRenderer.invoke('companion:testPush'),
+    restartTunnel: () => ipcRenderer.invoke('companion:restartTunnel')
   },
   onUpdate: (cb: () => void) => {
     const listener = () => cb()

@@ -4,7 +4,7 @@ import { normalizeOrder } from './coinbase/adapter'
 import type { Db, FillRow, PositionRow } from './db'
 import { MarketData } from './services/marketdata'
 import { AnalysisService } from './services/analysis'
-import { StrategyEngine } from './services/strategy'
+import { StrategyRuntime } from './services/strategy-runtime'
 import { RiskService } from './services/risk'
 import { averageCostBasis, isDustPosition, summarizeSleeveRisk } from '../shared/positions'
 import { ExecutionService } from './services/execution'
@@ -13,6 +13,8 @@ import { LlmService } from './services/llm'
 import { ApprovalService } from './services/approvals'
 import { mergeSettings } from '../shared/defaults'
 import { isProtectiveFloorBreached } from '../shared/day'
+import { computeEntryLimit, entryOrderTtlMs } from '../shared/entry'
+import { isCandidateRiskOff } from '../shared/trend'
 import { floorToIncrement } from '../shared/money'
 import { ema, emaSeries, rsiSeries, atrSeries } from '../shared/indicators'
 import type {
@@ -95,7 +97,7 @@ export class Bot {
   private adapter: Adapter
   private market: MarketData
   private analysis: AnalysisService
-  private strategy = new StrategyEngine()
+  private strategy: StrategyRuntime
   private risk = new RiskService()
   private paper: PaperBroker
   private execution: ExecutionService
@@ -126,11 +128,22 @@ export class Bot {
   private lastErrorSource: 'monitor' | 'cycle' | null = null
   cycleCount = 0
 
-  constructor(db: Db, adapter: Adapter, onChange: () => void, opts: { liveAllowed?: boolean } = {}) {
+  constructor(db: Db, adapter: Adapter, onChange: () => void, opts: { liveAllowed?: boolean; strategiesDir?: string } = {}) {
     this.db = db
     this.adapter = adapter
     this.onChange = onChange
     this.liveAllowed = opts.liveAllowed !== false
+    this.strategy = new StrategyRuntime({
+      dir: opts.strategiesDir,
+      onError: (message, detail) => {
+        try {
+          db.addAudit('system', 'strategy.error', { message, ...(detail || {}) })
+        } catch {
+          /* non-fatal */
+        }
+        console.error('[strategy]', message)
+      }
+    })
     this.settings = mergeSettings(db.kvGet<Partial<Settings>>('settings'))
     // One-time default update for existing installs: trailing stops now adapt to ATR(1h), so lower
     // the old 1% ratchet step to the new 0.5% default unless it was left at the legacy default.
@@ -393,6 +406,10 @@ export class Bot {
     try {
       this.lastMonitorAt = new Date().toISOString()
       await this.reconcile()
+      if (this.snapshot.connected && !this.cycling && !this.settings.killSwitch && !this.isDryRun() && !this.snapshot.paper) {
+        const cancelled = await this.cancelStaleEntryOrders(null)
+        if (cancelled > 0) await this.reconcile()
+      }
       if (this.snapshot.connected) this.recordMarkSamples()
       // A transient monitor failure (e.g. Coinbase CLI/network "fetch failed") must not keep the
       // "Last issue" banner up after monitoring has recovered. Cycle errors clear at the next cycle.
@@ -421,6 +438,25 @@ export class Bot {
   }
 
   // ---------------- settings ----------------
+
+  strategyStatus() {
+    return this.strategy.status()
+  }
+
+  reloadStrategy(): void {
+    this.strategy.reload()
+  }
+
+  activateStrategy(id: string): { ok: boolean; message: string } {
+    const res = this.strategy.activate(id)
+    try {
+      this.db.addAudit('user', 'strategy.activate', { id, ok: res.ok, message: res.message })
+    } catch {
+      /* non-fatal */
+    }
+    if (res.ok) this.onChange()
+    return res
+  }
 
   updateSettings(patch: Partial<Settings> & Record<string, any>): Settings {
     const prevMode = this.settings.mode
@@ -512,6 +548,52 @@ export class Bot {
   /** Record a decision in the current account's trail (paper vs production). */
   private logDecision(cycleId: string | null, kind: string, summary: string, data?: unknown, scope?: DecisionScope): void {
     this.db.addDecision(cycleId, kind, summary, data, scope ?? this.accountScope())
+  }
+
+  /** Cancel live BUY entry/add limit orders that stayed unfilled past the configured minutes TTL (default 2 min). */
+  private async cancelStaleEntryOrders(cycleId: string | null): Promise<number> {
+    const caps = this.settings.policy.caps
+    const ttlMs = entryOrderTtlMs(Number(caps.entryOrderTtlMinutes ?? 2))
+    if (!(ttlMs > 0)) return 0
+    const now = Date.now()
+    const stale = this.snapshot.openOrders.filter((o) => {
+      if (String(o.side).toUpperCase() !== 'BUY') return false
+      if (String(o.type).toUpperCase() !== 'LIMIT') return false
+      if (!['OPEN', 'PENDING'].includes(String(o.status).toUpperCase())) return false
+      const created = o.createdAt ? Date.parse(o.createdAt) : NaN
+      return Number.isFinite(created) && now - created >= ttlMs
+    })
+    if (!stale.length) return 0
+    try {
+      await this.adapter.cancel(stale.map((o) => o.orderId))
+    } catch (e: any) {
+      this.logDecision(cycleId, 'order.cancel_failed', `Failed to cancel ${stale.length} stale entry order(s): ${e?.message || e}`, {
+        orderIds: stale.map((o) => o.orderId)
+      })
+      return 0
+    }
+    for (const o of stale) {
+      const created = o.createdAt ? Date.parse(o.createdAt) : now
+      const ageMin = Math.max(0, Math.round((now - created) / 60_000))
+      this.logDecision(
+        cycleId,
+        'entry.cancelled',
+        `Cancelled unfilled ${o.productId} buy ${o.baseSize} @ ${o.limitPrice ?? '?'} after ${ageMin}m (TTL ${Number(caps.entryOrderTtlMinutes ?? 2)} min)`,
+        {
+          orderId: o.orderId,
+          product: o.productId,
+          side: o.side,
+          type: o.type,
+          limitPrice: o.limitPrice,
+          baseSize: o.baseSize,
+          filledSize: o.filledSize ?? 0,
+          createdAt: o.createdAt,
+          ageMs: now - created,
+          ttlMs
+        }
+      )
+    }
+    return stale.length
   }
 
   // ---------------- post-loss cooldown ----------------
@@ -657,9 +739,10 @@ export class Bot {
 
   // ---------------- market regime & sleeve tracking ----------------
 
-  private async marketRegime(): Promise<{ riskOff: boolean; close: number | null; ema50: number | null }> {
+  /** Fresh per-product regime check (used when approving an entry between cycles). */
+  private async productRiskOff(product: string): Promise<{ riskOff: boolean; close: number | null; ema50: number | null }> {
     try {
-      const candles = await this.market.candles('BTC-USDC', '1h', { minBars: 50, limit: 60 })
+      const candles = await this.market.candles(product, '1h', { minBars: 50, limit: 60 })
       if (!candles.length) return { riskOff: false, close: null, ema50: null }
       const closes = candles.map((c) => c.close)
       const ema50 = ema(closes, 50)
@@ -670,23 +753,46 @@ export class Bot {
     }
   }
 
-  private logMarketRegime(cycleId: string | null, regime: { riskOff: boolean; close: number | null; ema50: number | null }): void {
+  /**
+   * Per-candidate regime: each product is risk-off while its own price is below its 1h EMA50.
+   * Only flips (and per-product details) are logged as decisions; other products stay tradeable.
+   */
+  private logCandidateRegimes(cycleId: string | null, candidates: Candidate[]): void {
     const bs = this.getBotState()
-    const prev = bs.marketRiskOff
-    if (prev === regime.riskOff) return
-    bs.marketRiskOff = regime.riskOff
-    this.db.kvSet('bot_state', bs)
-    if (prev === undefined && !regime.riskOff) return
-    const details = `BTC-USDC 1h ${regime.close != null ? regime.close.toFixed(2) : '?'} vs EMA50 ${regime.ema50 != null ? regime.ema50.toFixed(2) : '?'}`
-    this.logDecision(
-      cycleId,
-      regime.riskOff ? 'market.risk_off' : 'market.risk_on',
-      regime.riskOff
-        ? `Market risk-off: ${details} — new entries paused until BTC reclaims EMA50`
-        : `Market risk-on: ${details} — new entries allowed again`,
-      { close: regime.close, ema50: regime.ema50 },
-      this.accountScope()
-    )
+    const prevMap: Record<string, { riskOff: boolean; close: number; ema50: number }> =
+      bs.riskOffProducts && typeof bs.riskOffProducts === 'object' ? bs.riskOffProducts : {}
+    const next: Record<string, { riskOff: boolean; close: number; ema50: number }> = { ...prevMap }
+    let changed = false
+    for (const c of candidates) {
+      const ema50 = c.metrics?.ema50_1h
+      const close = c.proposal?.entry ?? c.price
+      if (!(typeof ema50 === 'number' && Number.isFinite(ema50) && ema50 > 0)) continue
+      if (!(typeof close === 'number' && Number.isFinite(close) && close > 0)) continue
+      const riskOff = isCandidateRiskOff(c)
+      const prev = prevMap[c.product]
+      next[c.product] = { riskOff, close, ema50 }
+      if (prev?.riskOff === riskOff) continue
+      changed = true
+      if (!prev && !riskOff) continue
+      const details = `${c.product} 1h ${close.toPrecision(6)} vs EMA50 ${ema50.toPrecision(6)}`
+      this.logDecision(
+        cycleId,
+        riskOff ? 'market.risk_off' : 'market.risk_on',
+        riskOff
+          ? `Market risk-off: ${details} — new entries paused for ${c.product} until it reclaims EMA50`
+          : `Market risk-on: ${details} — new entries allowed again for ${c.product}`,
+        { product: c.product, close, ema50 },
+        this.accountScope()
+      )
+    }
+    if (bs.marketRiskOff !== undefined) {
+      delete bs.marketRiskOff
+      changed = true
+    }
+    if (changed || JSON.stringify(prevMap) !== JSON.stringify(next)) {
+      bs.riskOffProducts = next
+      this.db.kvSet('bot_state', bs)
+    }
   }
 
   private entrySleeves(): Record<string, string> {
@@ -755,6 +861,11 @@ export class Bot {
       try {
         this.fees = await this.adapter.fees()
         this.analysis.setFees(this.fees)
+        try {
+          this.db.kvSet('fees_current', { ...this.fees, ts: new Date().toISOString() })
+        } catch {
+          /* non-fatal */
+        }
         this.lastFeesAt = Date.now()
       } catch {
         /* keep last fees */
@@ -1101,11 +1212,15 @@ export class Bot {
       await this.reconcile()
       this.approvals.expireOld()
       if (this.snapshot.connected && this.dayState && !this.settings.killSwitch) {
+        const dryRun = this.isDryRun()
+        if (!this.snapshot.paper && !dryRun) {
+          const cancelled = await this.cancelStaleEntryOrders(cycleId)
+          if (cancelled > 0) await this.reconcile()
+        }
         const settings = this.settings
         const fees = this.fees
         const day = this.dayState
         const equity = this.snapshot.equity
-        const dryRun = this.isDryRun()
         const cooldownUntil = this.activeCooldownUntil()
         if (cooldownUntil) {
           const bs = this.getBotState()
@@ -1123,20 +1238,19 @@ export class Bot {
           }
         }
 
-        const regime = await this.marketRegime()
-        this.logMarketRegime(cycleId, regime)
-
         let candidates = this.candidates
         try {
           candidates = await this.analysis.runScan(settings, {
             held: this.snapshot.positions.map((p) => p.product),
-            topN: 12
+            topN: this.strategy.activeScanTopN() ?? 12
           })
           this.candidates = candidates
           this.db.kvSet('last_candidates', { ts: new Date().toISOString(), items: candidates })
         } catch (e: any) {
           this.logDecision(cycleId, 'scan.error', e?.message || String(e))
         }
+        this.logCandidateRegimes(cycleId, candidates)
+        const riskOffProducts = new Set(candidates.filter((c) => isCandidateRiskOff(c)).map((c) => c.product))
 
         const pendingKeys = this.approvals.pendingKeys(this.accountScope())
         const plan = this.strategy.build({
@@ -1151,7 +1265,6 @@ export class Bot {
           products: this.snapshot.products,
           pendingKeys,
           cooldownUntil: cooldownUntil || undefined,
-          marketRiskOff: regime.riskOff,
           swingPctByProduct: this.swingPctByProduct(),
           markSamplesByProduct: this.markSamplesByProduct(),
           now: Date.now()
@@ -1194,7 +1307,7 @@ export class Bot {
             openOrders: this.snapshot.openOrders,
             products: this.snapshot.products,
             cooldownUntil: this.activeCooldownUntil() || undefined,
-            marketRiskOff: regime.riskOff,
+            riskOffProducts,
             floorTriggered: day.floorTriggered
           }
           let risk = this.risk.validate(intent, riskCtx)
@@ -1453,15 +1566,24 @@ export class Bot {
     const priceInc = Number(prod?.price_increment) || 0.00000001
     const postOnly = params.postOnly !== false
     let newLimit = origLimit
-    if (postOnly && (newLimit >= quote.ask || forceBelowBid)) {
-      // BUY post-only must sit strictly below the ask; re-price only downward to the live bid.
-      let candidate = floorToIncrement(quote.bid, priceInc)
-      let guard = 0
-      while (candidate > 0 && candidate >= quote.ask && guard++ < 10) {
-        candidate = floorToIncrement(candidate - priceInc, priceInc)
+    if (postOnly) {
+      const mode = this.settings.policy.caps.entryPriceMode || 'bid'
+      const bidLimit = floorToIncrement(quote.bid, priceInc)
+      const target = computeEntryLimit({ mode, bid: quote.bid, ask: quote.ask, priceInc, fallback: bidLimit })
+      if (target > 0 && target < quote.ask) {
+        // nearAsk moves to one tick below the live ask (faster fill, still post-only/maker);
+        // bid mode only reprices downward when the book moved through the old limit.
+        if (mode === 'nearAsk' || newLimit >= quote.ask || forceBelowBid) newLimit = target
+      } else {
+        let candidate = bidLimit
+        let guard = 0
+        while (candidate > 0 && candidate >= quote.ask && guard++ < 10) {
+          candidate = floorToIncrement(candidate - Number(priceInc), priceInc)
+        }
+        if (!(candidate > 0) || candidate >= quote.ask) throw new Error(`could not derive a non-crossing post-only limit for ${product}`)
+        if (newLimit >= quote.ask || forceBelowBid) newLimit = candidate
       }
-      if (!(candidate > 0) || candidate >= quote.ask) throw new Error(`could not derive a non-crossing post-only limit for ${product}`)
-      if (candidate < newLimit) newLimit = candidate
+      if (!(newLimit > 0) || newLimit >= quote.ask) throw new Error(`could not derive a non-crossing post-only limit for ${product}`)
     }
     const repriced = Math.abs(newLimit - origLimit) > 1e-12
     if (!repriced) return { intent, repriced: false }
@@ -1477,7 +1599,8 @@ export class Bot {
 
   /**
    * Refresh an entry against the live book right before preview/execution:
-   * - if the post-only limit would cross the ask (price fell), re-price it to the live bid (never raises it);
+   * - nearAsk mode prices one tick below the live ask (still post-only/maker); bid mode only reprices
+   *   downward to the live bid when the old limit would cross the ask;
    * - call Coinbase preview again, retrying with a fresh quote if the book crossed during the preview itself.
    */
   private async refreshEntryForExecution(
@@ -1540,7 +1663,11 @@ export class Bot {
       return { ok: true, message: 'denied' }
     }
     await this.reconcile()
-    const regime = await this.marketRegime()
+    const riskOffProducts = new Set<string>()
+    if (a.intent.product && (a.intent.kind === 'entry.new' || a.intent.kind === 'position.add')) {
+      const regime = await this.productRiskOff(a.intent.product)
+      if (regime.riskOff) riskOffProducts.add(a.intent.product)
+    }
     const riskContext = () => ({
       settings: this.settings,
       fees: this.fees,
@@ -1550,7 +1677,7 @@ export class Bot {
       openOrders: this.snapshot.openOrders,
       products: this.snapshot.products,
       cooldownUntil: this.activeCooldownUntil() || undefined,
-      marketRiskOff: regime.riskOff,
+      riskOffProducts,
       floorTriggered: this.dayState?.floorTriggered === true
     })
     let intent = a.intent
@@ -1900,7 +2027,19 @@ export class Bot {
         return `Risk weight: normal ${sr.regularCount} pos risk ${sr.regularRiskUsdc.toFixed(2)} USDC; high-risk ${sr.highVolCount} pos risk ${sr.highVolRiskUsdc.toFixed(2)} / budget ${sr.highVolRiskBudgetUsdc.toFixed(2)} USDC (remaining ${sr.highVolRiskRemainingUsdc.toFixed(2)})`
       })(),
       `Open orders: ${this.snapshot.openOrders.length}`,
-      `Market regime: BTC-USDC 1h below EMA50 riskOff=${this.getBotState().marketRiskOff === true}`
+      (() => {
+        const off = this.candidates.filter((c) => isCandidateRiskOff(c))
+        return `Market regime (per-candidate 1h EMA50): ${
+          off.length
+            ? off
+                .map(
+                  (c) =>
+                    `${c.product} risk-off (${(c.proposal?.entry ?? c.price).toPrecision(6)} < EMA50 ${Number(c.metrics?.ema50_1h).toPrecision(6)})`
+                )
+                .join(' | ')
+            : 'no scanned product risk-off'
+        }`
+      })()
     ]
     return parts.join('\n')
   }
@@ -1975,7 +2114,7 @@ export class Bot {
     if (!this.dayState) return this.candidates
     this.candidates = await this.analysis.runScan(this.settings, {
       held: this.snapshot.positions.map((p) => p.product),
-      topN: 12
+      topN: this.strategy.activeScanTopN() ?? 12
     })
     this.db.kvSet('last_candidates', { ts: new Date().toISOString(), items: this.candidates })
     this.onChange()

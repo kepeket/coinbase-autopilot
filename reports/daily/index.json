@@ -1,0 +1,23 @@
+[
+  {
+    "date": "2026-12-31",
+    "generatedAt": "2027-01-01T01:01:49.027Z",
+    "configHash": "568665d2d627",
+    "recommendedConfigId": "2027-01-01T01-01-49-020Z-recommended-33e6080a2cae",
+    "changes": [
+      "policy.caps.tpAtrMult: 2 → 1",
+      "policy.caps.swingTrailMinPct: 0.01 → 0.02",
+      "policy.caps.limitGapPct: 0.015 → 0.005"
+    ],
+    "baseline": {
+      "hits": 0,
+      "days": 15,
+      "totalReturnPct": -96.3520542823283
+    },
+    "recommended": {
+      "hits": 0,
+      "days": 15,
+      "totalReturnPct": -7.728233229566928
+    }
+  }
+]

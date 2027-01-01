@@ -1132,7 +1132,7 @@ describe('dust positions', () => {
     })
   })
 
-  it('risk rejects entries during market risk-off', () => {
+  it('risk rejects entries when the product itself is in market risk-off', () => {
     const risk = new RiskService()
     const ctx = {
       settings: cappedSettings,
@@ -1142,7 +1142,7 @@ describe('dust positions', () => {
       products,
       openOrders: [],
       positions: [],
-      marketRiskOff: true
+      riskOffProducts: new Set(['HOME-USDC'])
     }
     const intent = {
       kind: 'entry.new' as const,
@@ -1153,8 +1153,30 @@ describe('dust positions', () => {
     }
     expect(risk.validate(intent, ctx)).toMatchObject({
       decision: 'forbidden',
-      reasons: expect.arrayContaining(['market risk-off: BTC-USDC below its 1h EMA50'])
+      reasons: expect.arrayContaining(['market risk-off: HOME-USDC below its 1h EMA50'])
     })
+  })
+
+  it('risk allows entries in a product that is not risk-off even when another product is', () => {
+    const risk = new RiskService()
+    const intent = {
+      kind: 'entry.new' as const,
+      product: 'HOME-USDC',
+      params: { baseSize: 100, limitPrice: 0.0156, takeProfitPrice: 0.016, stopTriggerPrice: 0.015 },
+      reason: 'test',
+      summary: 'test'
+    }
+    const res = risk.validate(intent, {
+      settings: cappedSettings,
+      fees,
+      usdcAvailable: 100,
+      equity: 200,
+      products,
+      openOrders: [],
+      positions: [],
+      riskOffProducts: new Set(['OTHER-USDC'])
+    })
+    expect(res.decision).not.toBe('forbidden')
   })
 })
 
