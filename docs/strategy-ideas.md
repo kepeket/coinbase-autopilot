@@ -205,3 +205,101 @@ What "getting good at micro-transactions" needs:
 - **Position size vs. risk**: $10 trades cannot move equity meaningfully; same percentage edge on
   larger size has proportionally more fee dollars but same % cost — size should follow the
   strategy's risk budget, not ad-hoc app buys.
+
+---
+
+## Idea: Multi-branch strategy + buy-the-dip branch (regime router, diversity, crisis survival)
+
+Premise: no single rule set wins in every regime. Instead of one monolithic strategy, run a small
+**portfolio of branches** with explicit risk budgets, routed by a market-regime detector, so the book
+keeps some exposure in trends, participates in sharp dips, and stays mostly cash in broad risk-off
+washouts. All branches share the same hard risk layer (`RiskService`, caps, cooldowns, day loss
+brakes, kill switch) and are versioned/benchmarked like today's strategy-lab modules.
+
+### 1. Buy-dip / mean-reversion branch
+
+- **Entry setup**: liquid spot pairs (CLI-tradable, not limit-only) after a short-term flush — e.g.
+  daily/24h drop ≥ X% or 1h/4h capitulation candle — with quality filters: above long-term trend
+  (1d EMA200 or 30d baseline), volume spike, no stablecoin/untradable/dust, spread and depth OK.
+- **Confirmation required** before buying (never catch the first knife): reclaim of a short EMA/VWAP
+  on 15m/1h, higher low, and/or market breadth turning (positive share of top-N rising, median 24h
+  improving, BTC/ETH reclaiming 1h EMA50). Could be one or two confirmations for a probe, more for
+  follow-up tranches.
+- **Staged entries, hard invalidation**: 2–3 tranches max, each small (e.g. 15–25% of the normal
+  position), maker limits where possible; fixed invalidation below the flush low / X ATR; no
+  unlimited averaging down. Time stop if no bounce within N hours.
+- **Exit**: mean-revert target (EMA20/VWAP/previous support), or fixed net target after fees, or
+  trailing once in profit; hard stop always attached. Prioritise maker exits to keep fee drag low.
+- **Budget**: separate dip risk bucket (e.g. 20–35% of risk budget, max 2–3 concurrent dip trades,
+  smaller size than trend entries) so it can't dominate the book or blow the day.
+- **Default market state**: allowed only when regime is choppy/bullish or breadth is washed out but
+  stabilising; disabled in free-fall regime (see router below).
+
+### 2. Branch catalogue (each branch a modular strategy + settingsPatch)
+
+| Branch | Regime it fits | Core rule |
+|---|---|---|
+| **Trend / selective momentum** (current `selective-momentum-atr7`) | Broad uptrends, rising breadth | Strong 24h/RSI/ATR filters, one position at a time, daily goal lock & loss stop |
+| **Dip-buy / mean reversion** (new) | Sharp pullbacks inside a longer uptrend, high-vol days with stabilising breadth | Staged confirmation entries, tight invalidation, quick mean-revert targets |
+| **Range / mean-reversion grid** (optional) | Sideways chop, low trend | Buy lower range / sell upper range, smaller size, hard range break stop |
+| **Volatility bucket variants** | One strategy per coin vol bucket (super-volatile / volatile / stable-ish) | Separate sizing, trail and TP multiples by bucket |
+| **Defensive / cash** (always available) | Broad risk-off, negative breadth, high correlation | Hold cash/USDC, no new entries (current risk-off + day-halt behaviour) |
+
+### 3. Regime router / portfolio allocator
+
+Inputs (compact, computed each cycle):
+- **Market breadth**: % of liquid USDC pairs green over 24h, median 24h change, dispersion; progress
+  of candidate scores; number of names above 1h/4h/1d EMA50/EMA200.
+- **Leader trend**: BTC/ETH/SOL relative to EMA20/50/200 on 1h/4h/1d, ATR% and realized vol, drawdown
+  from ATH/recent high.
+- **Correlation/risk**: average pairwise correlation proxy, share of total equity in one bucket/coin,
+  open risk (sum of stop-risk), free USDC, locked cash, recent realized P&L, streak/cooldown state.
+
+Router output:
+- Active branches + **capital/risk budget per branch** (e.g. trend 50%, dip 25%, range 15%, cash 10%;
+  scaled down in high-vol/risk-off).
+- Per-branch enable/disable with **hysteresis** (enter regime only after N confirmations, exit after
+  M; minimum dwell time) to avoid flip-flopping on one candle.
+- Diversification caps: max % equity per coin, per volatility bucket and per correlated cluster;
+  max concurrent positions per branch; global risk budget (sum stop-risk ≤ X% equity); cash floor.
+- Circuit breakers: daily loss stop (existing), portfolio drawdown brake (e.g. soft brake −3%, hard
+  brake −5% of equity), cooldown; consult `bot_state`/`audit_log` for persistence across restarts.
+
+### 4. Mainstream portfolio construction
+
+- **Risk parity / fractional sizing**: size each trade so stop-risk is a small fixed % of equity
+  (e.g. 0.25–0.5%), not full-available-USDC; cap per-coin weight (e.g. ≤15–20%) and per-bucket.
+- **No single point of failure**: never let one branch or one coin exceed its share; keep part of
+  equity in cash/USDC (dry powder) as a strategic buffer.
+- **Rebalance on regime change, not per tick**: trim weak branches, pause new risk, never chase
+  after a spike; rotate into cash when breadth median turns deeply negative.
+- **Fees/latency**: maker-first entry/exit preference, avoid illiquid/limit-only/untradable pairs;
+  minimum expected move after fees; limit resting entries TTL.
+
+### 5. How to evaluate before going live
+
+1. Implement branches as strategy-lab modules and replay over the 60-day window (and extend history
+   where data allows), splitting by regime labels (bull / chop / drawdown).
+2. Compare:
+   - current single strategy,
+   - each branch alone,
+   - static mix (fixed weights),
+   - regime router (hysteresis).
+   Metrics: total return, max drawdown, worst day, Calmar, hit rate, daily P&L volatility, turnover &
+   fees, exposure (% time in market), tail risk (5th percentile day), holdout consistency.
+3. Stress tests: 2027-01-02-style broad dump, 2026-12-31 loss day, low-liquidity days; ensure the
+   router's defensive branch actually cuts risk and no branch exceeds its budget.
+4. Rollout: shadow/advisory (log router intent vs current), then paper, then dry-run, then live with
+   approvals/caps; monitor `llm`/decision logs for misroutes and keep per-branch audit metadata.
+
+### 6. Open questions
+
+- Does the router live at the bot level (selects branch + settingsPatch per cycle) or inside one
+  combined strategy module? Bot-level is cleaner for risk budgets/audit; module-level is faster to
+  iterate in the lab.
+- How to avoid overfitting regime thresholds on only ~60 days of replay? Keep few parameters, use
+  economic priors, test sensitivity; prefer coarse regimes + hysteresis.
+- Should dip-buy entries require user approval initially? Likely yes for the first live phase.
+- How to handle manual/excluded positions in risk budgets? They consume real equity but should not
+  be traded or counted in strategy slots (already excluded from strategy inputs); still count their
+  mark-to-market in day P&L — decide if manual holdings should be excluded from day goal/loss math.
