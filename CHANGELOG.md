@@ -3,6 +3,11 @@
 All notable changes to **Autopilot — Coinbase Trader** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses semantic versioning.
 
+## [0.9.31] — 2027-01-02
+
+### Changed
+- Positions card: product title gets its own full-width row; badges (base, risky, manual only, bot off) moved below the title so long names no longer get truncated. Added a clear **Purchase / Avg / Mark** stat row on each card (purchase price = last BUY fill, fallback avg entry) and the same purchase price in the chart modal header; mobile position cards also show `buy` price.
+
 ## [0.9.30] — 2027-01-02
 
 ### Added

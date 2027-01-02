@@ -2217,6 +2217,17 @@ export class Bot {
     const equityCurve = [...pointByTs.entries()]
       .map(([ts, equity]) => ({ ts, equity }))
       .sort((a, b) => a.ts.localeCompare(b.ts))
+    const lastBuyByProduct = new Map<string, number>()
+    for (const p of this.snapshot.positions) {
+      try {
+        const fills = this.db.fillsForProduct(p.product)
+        for (const f of fills) {
+          if (String(f.side).toUpperCase() === 'BUY' && Number(f.price) > 0) lastBuyByProduct.set(p.product, Number(f.price))
+        }
+      } catch {
+        /* ignore */
+      }
+    }
     return {
       auth: this.snapshot.auth,
       settings: this.settings,
@@ -2226,7 +2237,8 @@ export class Bot {
       positions: this.snapshot.positions.map((p) => ({
         ...p,
         tradable: this.snapshot.products.has(p.product),
-        excluded: this.excludedSet().has(p.product)
+        excluded: this.excludedSet().has(p.product),
+        lastBuyPrice: lastBuyByProduct.get(p.product) ?? null
       })),
       sleeveRisk: summarizeSleeveRisk(this.snapshot.positions, this.snapshot.products, {
         exitFeeRate: this.fees.taker,

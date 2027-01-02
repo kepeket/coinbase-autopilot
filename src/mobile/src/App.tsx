@@ -192,7 +192,7 @@ function PositionCard({ p }: { p: CompanionPosition }) {
             <span className="text-[10px] text-slate-500">{p.product}</span>
           </div>
           <div className="mt-0.5 text-[11px] text-slate-400">
-            {fmtQty(p.qty)}{p.avgEntry != null ? ` @ ${fmtPrice(p.avgEntry)}` : ''} · mark {fmtPrice(p.mark)}
+            {fmtQty(p.qty)}{p.avgEntry != null ? ` @ ${fmtPrice(p.avgEntry)}` : ''} · buy {fmtPrice(p.lastBuyPrice ?? p.avgEntry)} · mark {fmtPrice(p.mark)}
           </div>
         </div>
         <div className="shrink-0 text-right">

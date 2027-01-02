@@ -73,9 +73,11 @@ export default function Positions({ state, refresh }: { state: DashboardState; r
         className={'relative flex cursor-pointer flex-col p-3 transition hover:border-white/20 ' + (isRisky ? 'border-orange-400/20' : '')}
       >
         <div className="flex items-start justify-between gap-2">
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5">
-              <span className="truncate text-sm font-semibold tracking-tight text-white">{p.product}</span>
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-sm font-semibold tracking-tight text-white" title={p.product}>
+              {p.product}
+            </div>
+            <div className="mt-1 flex flex-wrap items-center gap-1">
               <Badge tone="slate" className="px-1.5 py-0 text-[9px]">
                 {p.base}
               </Badge>
@@ -99,7 +101,7 @@ export default function Positions({ state, refresh }: { state: DashboardState; r
                 </span>
               ) : null}
             </div>
-            <div className="truncate text-[10px] tabular-nums text-slate-500">
+            <div className="mt-0.5 truncate text-[10px] tabular-nums text-slate-500">
               Qty {fmtToken(p.qty)} · avail {fmtToken(p.available)}
             </div>
           </div>
@@ -140,18 +142,28 @@ export default function Positions({ state, refresh }: { state: DashboardState; r
           </div>
         </div>
 
-        <div className="mt-1.5 flex items-center justify-between gap-2 text-[10px] text-slate-500">
-          <span className="truncate">
-            Avg <span className="tabular-nums text-slate-300">{p.avgEntry == null ? '—' : fmtNum(p.avgEntry)}</span> · Mark{' '}
-            <span className="tabular-nums text-slate-300">{p.mark == null ? '—' : fmtNum(p.mark)}</span>
-          </span>
-          {p.trailing ? (
-            <span className="shrink-0">
-              HWM <span className="tabular-nums text-slate-400">{fmtNum(p.trailing.hwm)}</span>
-              {p.trailing.trailPct ? ` · ${(p.trailing.trailPct * 100).toFixed(1)}%` : ''}
-            </span>
-          ) : null}
+        <div className="mt-2 grid grid-cols-3 gap-1.5 rounded-lg border border-white/[0.06] bg-black/20 px-2 py-1.5 text-[10px]">
+          <div title="Purchase price">
+            <div className="text-[9px] uppercase tracking-wide text-slate-500">Purchase</div>
+            <div className="truncate tabular-nums text-slate-100">
+              {p.lastBuyPrice != null ? fmtNum(p.lastBuyPrice) : p.avgEntry == null ? '—' : fmtNum(p.avgEntry)}
+            </div>
+          </div>
+          <div title="Average cost including fees">
+            <div className="text-[9px] uppercase tracking-wide text-slate-500">Avg</div>
+            <div className="truncate tabular-nums text-slate-300">{p.avgEntry == null ? '—' : fmtNum(p.avgEntry)}</div>
+          </div>
+          <div title="Current mark price">
+            <div className="text-[9px] uppercase tracking-wide text-slate-500">Mark</div>
+            <div className="truncate tabular-nums text-slate-300">{p.mark == null ? '—' : fmtNum(p.mark)}</div>
+          </div>
         </div>
+        {p.trailing ? (
+          <div className="mt-1 text-right text-[9px] text-slate-500">
+            HWM <span className="tabular-nums text-slate-400">{fmtNum(p.trailing.hwm)}</span>
+            {p.trailing.trailPct ? ` · ${(p.trailing.trailPct * 100).toFixed(1)}%` : ''}
+          </div>
+        ) : null}
 
         <div className="mt-2 flex flex-wrap items-center gap-1">
           {p.stopPrice != null ? (
@@ -330,6 +342,16 @@ export default function Positions({ state, refresh }: { state: DashboardState; r
                 <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-400">
                   <span>
                     Qty <strong className="tabular-nums text-slate-200">{fmtToken(chartPos.qty)}</strong>
+                  </span>
+                  <span>
+                    Purchase price{' '}
+                    <strong className="tabular-nums text-slate-200">
+                      {chartPos.lastBuyPrice != null
+                        ? fmtNum(chartPos.lastBuyPrice)
+                        : chartPos.avgEntry == null
+                          ? '—'
+                          : fmtNum(chartPos.avgEntry)}
+                    </strong>
                   </span>
                   <span>
                     Avg entry <strong className="tabular-nums text-slate-200">{chartPos.avgEntry == null ? '—' : fmtNum(chartPos.avgEntry)}</strong>

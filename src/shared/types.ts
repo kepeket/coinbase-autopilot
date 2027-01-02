@@ -189,6 +189,8 @@ export interface PositionView {
   qty: number
   available: number
   avgEntry: number | null
+  /** Last BUY fill price (raw execution price, excluding fee) when a fill is recorded. */
+  lastBuyPrice?: number | null
   mark: number | null
   marketValue: number
   unrealized: number | null
