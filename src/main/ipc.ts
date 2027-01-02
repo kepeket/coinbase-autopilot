@@ -174,6 +174,10 @@ export function registerIpc(opts: {
     'chart:get',
     wrap(async (_e: any, product: string, granularity: string) => bot.getChart(String(product), String(granularity || '1h')))
   )
+  ipcMain.handle(
+    'positions:chart',
+    wrap(async (_e: any, product: string, range: string) => bot.getPositionChart(String(product), String(range || '48h')))
+  )
 
   // Phone companion: desktop manages server enablement, pairing codes and paired devices.
   ipcMain.handle('companion:status', wrap(() => companion.status()))

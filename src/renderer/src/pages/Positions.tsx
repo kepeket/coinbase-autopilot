@@ -1,13 +1,26 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import { ShieldAlert, TrendingUp, TrendingDown, X, Layers, Flame } from 'lucide-react'
 import type { DashboardState, PositionView } from '../../../shared/types'
 import { stopRiskUsdc } from '../../../shared/positions'
 import { Badge, Card, EmptyState, Progress, Toggle, fmtNum, fmtPct, fmtToken, fmtUsd, timeAgo } from '../ui'
+import PriceChart from '../components/PriceChart'
 
 export default function Positions({ state, refresh }: { state: DashboardState; refresh: () => Promise<void> }) {
   const [busy, setBusy] = useState<string | null>(null)
   const [excludeBusy, setExcludeBusy] = useState<string | null>(null)
   const [msg, setMsg] = useState<string | null>(null)
+  const [chartProduct, setChartProduct] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!chartProduct) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setChartProduct(null)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [chartProduct])
+
+  const chartPos = chartProduct ? state.positions.find((p) => p.product === chartProduct) ?? null : null
 
   async function toggleExcluded(p: PositionView, excluded: boolean) {
     setExcludeBusy(p.product)
@@ -53,7 +66,12 @@ export default function Positions({ state, refresh }: { state: DashboardState; r
     })
     const isRisky = p.sleeve === 'highVol'
     return (
-      <Card key={p.product} className={'relative flex flex-col p-3 ' + (isRisky ? 'border-orange-400/20' : '')}>
+      <Card
+        key={p.product}
+        onClick={() => setChartProduct(p.product)}
+        title="Click for chart with buy/sell markers"
+        className={'relative flex cursor-pointer flex-col p-3 transition hover:border-white/20 ' + (isRisky ? 'border-orange-400/20' : '')}
+      >
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
             <div className="flex items-center gap-1.5">
@@ -88,7 +106,10 @@ export default function Positions({ state, refresh }: { state: DashboardState; r
           <button
             title={p.tradable === false ? 'Not tradable via Coinbase CLI — manage manually in Coinbase' : busy === p.product ? 'Closing…' : `Close ${p.product}`}
             disabled={busy === p.product || state.settings.killSwitch || p.tradable === false}
-            onClick={() => closePosition(p.product)}
+            onClick={(e) => {
+              e.stopPropagation()
+              void closePosition(p.product)
+            }}
             className="rounded-md border border-rose-400/20 bg-rose-500/10 p-1 text-rose-300 transition hover:bg-rose-500/20 disabled:opacity-30"
           >
             <X size={12} />
@@ -166,7 +187,10 @@ export default function Positions({ state, refresh }: { state: DashboardState; r
           ) : null}
         </div>
 
-        <div className="mt-2 flex items-start justify-between gap-2 rounded-lg border border-white/[0.06] bg-black/20 px-2 py-1.5">
+        <div
+          className="mt-2 flex items-start justify-between gap-2 rounded-lg border border-white/[0.06] bg-black/20 px-2 py-1.5"
+          onClick={(e) => e.stopPropagation()}
+        >
           <div className="min-w-0">
             <div className="text-[10px] font-medium text-slate-300">{p.excluded ? 'Bot trading off' : 'Bot trading on'}</div>
             <div className="text-[9px] leading-snug text-slate-500">
@@ -198,7 +222,7 @@ export default function Positions({ state, refresh }: { state: DashboardState; r
           <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
             <span>
               {state.positions.length} open position{state.positions.length === 1 ? '' : 's'} · portfolio share uses total equity{' '}
-              <span className="tabular-nums text-slate-400">{fmtUsd(totalEquity)}</span>
+              <span className="tabular-nums text-slate-400">{fmtUsd(totalEquity)}</span> · click a card for its chart
             </span>
             <span>grouped by risk sleeve</span>
           </div>
@@ -282,6 +306,57 @@ export default function Positions({ state, refresh }: { state: DashboardState; r
           </div>
         )}
       </Card>
+
+      {chartPos ? (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setChartProduct(null)
+          }}
+        >
+          <div className="max-h-[92vh] w-full max-w-4xl overflow-y-auto rounded-2xl border border-white/10 bg-[#0b1220] p-4 shadow-[0_24px_80px_rgba(0,0,0,0.6)]">
+            <div className="mb-3 flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-lg font-semibold tracking-tight text-white">{chartPos.product}</span>
+                  <Badge tone="slate">{chartPos.base}</Badge>
+                  {chartPos.excluded ? <Badge tone="amber">bot off</Badge> : null}
+                  {chartPos.tradable === false ? (
+                    <span title="Not in the Coinbase CLI products list — manage it in the Coinbase app">
+                      <Badge tone="red">manual only</Badge>
+                    </span>
+                  ) : null}
+                </div>
+                <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-400">
+                  <span>
+                    Qty <strong className="tabular-nums text-slate-200">{fmtToken(chartPos.qty)}</strong>
+                  </span>
+                  <span>
+                    Avg entry <strong className="tabular-nums text-slate-200">{chartPos.avgEntry == null ? '—' : fmtNum(chartPos.avgEntry)}</strong>
+                  </span>
+                  <span>
+                    Mark <strong className="tabular-nums text-slate-200">{chartPos.mark == null ? '—' : fmtNum(chartPos.mark)}</strong>
+                  </span>
+                  <span className={(chartPos.unrealized ?? 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'}>
+                    {fmtUsd(chartPos.unrealized ?? 0)} {chartPos.unrealizedPct == null ? '' : `(${fmtPct(chartPos.unrealizedPct)})`}
+                  </span>
+                </div>
+              </div>
+              <button
+                onClick={() => setChartProduct(null)}
+                title="Close (Esc)"
+                className="shrink-0 rounded-lg border border-white/10 bg-white/[0.04] p-1.5 text-slate-300 transition hover:bg-white/10 hover:text-white"
+              >
+                <X size={15} />
+              </button>
+            </div>
+            <PriceChart product={chartPos.product} ranges />
+            <div className="mt-2 text-[10px] leading-relaxed text-slate-500">
+              Green bar = buy fill · red bar = sell fill (× at the fill price) · dotted amber line = last purchase price. Default zoom 48h; switch to 7d / 30d / 1y to see older trades.
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   )
 }

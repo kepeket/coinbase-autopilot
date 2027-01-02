@@ -3,6 +3,11 @@
 All notable changes to **Autopilot — Coinbase Trader** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses semantic versioning.
 
+## [0.9.30] — 2027-01-02
+
+### Added
+- **Position chart**: clicking a card on the Positions page opens a modal with the same candlestick/EMA20-50-200/RSI chart used in Candidates, for that coin. Overlays on the chart: green vertical bar at each BUY fill time, red vertical bar at each SELL fill time with a red × at the fill price, and a dotted amber horizontal line at the last purchase price. Range selector with **48h default** plus 7d, 30d and 1y (15m / 1h / 4h / 1d candles via new `positions:chart` IPC); legend and Escape/backdrop close. Card close/toggle controls don't trigger the modal.
+
 ## [0.9.29] — 2027-01-02
 
 ### Changed

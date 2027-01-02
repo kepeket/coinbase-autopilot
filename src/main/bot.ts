@@ -23,6 +23,8 @@ import type {
   Candidate,
   ChartPayload,
   ChatMessage,
+  PositionChartFill,
+  PositionChartPayload,
   CooldownState,
   DashboardState,
   DayHistoryRow,
@@ -1979,8 +1981,7 @@ export class Bot {
     return { ok: res.ok, message: res.message }
   }
 
-  async getChart(product: string, granularity: string): Promise<ChartPayload> {
-    const candles = await this.market.candles(product, granularity, { minBars: 200, limit: 300 })
+  private buildChartPayload(product: string, granularity: string, candles: { start: number; open: number; high: number; low: number; close: number; volume: number }[]): ChartPayload {
     const closes = candles.map((c) => c.close)
     const series = (arr: (number | null)[]) => arr.map((v) => (v === null || !Number.isFinite(v) ? null : v))
     return {
@@ -1993,6 +1994,42 @@ export class Bot {
       rsi: series(rsiSeries(closes, 14)),
       atr: series(atrSeries(candles, 14))
     }
+  }
+
+  async getChart(product: string, granularity: string): Promise<ChartPayload> {
+    const candles = await this.market.candles(product, granularity, { minBars: 200, limit: 300 })
+    return this.buildChartPayload(product, granularity, candles)
+  }
+
+  /** Position chart: candles for the selected zoom range + fills for buy/sell markers + last buy price. */
+  async getPositionChart(product: string, range: string): Promise<PositionChartPayload> {
+    const cfgs: Record<string, { granularity: string; spanSec: number }> = {
+      '48h': { granularity: '15m', spanSec: 48 * 3600 },
+      '7d': { granularity: '1h', spanSec: 7 * 86400 },
+      '30d': { granularity: '4h', spanSec: 30 * 86400 },
+      '1y': { granularity: '1d', spanSec: 365 * 86400 }
+    }
+    const cfg = cfgs[range] || cfgs['48h']
+    const candles = await this.market.candles(product, cfg.granularity, { minBars: 200, limit: 300 })
+    const chart = this.buildChartPayload(product, cfg.granularity, candles)
+    const allFills = this.db.fillsForProduct(product)
+    const firstCandleMs = candles.length ? candles[0].start * 1000 : Date.now() - cfg.spanSec * 1000
+    const fills: PositionChartFill[] = []
+    let lastBuyPrice: number | null = null
+    for (const f of allFills) {
+      const t = Date.parse(f.time)
+      if (!Number.isFinite(t)) continue
+      const side = String(f.side || '').toUpperCase()
+      if (side === 'BUY' && Number(f.price) > 0) lastBuyPrice = Number(f.price)
+      if (t >= firstCandleMs - 86400_000) {
+        fills.push({ time: t, side, price: Number(f.price), size: Number(f.size) })
+      }
+    }
+    if (lastBuyPrice == null) {
+      const pos = this.db.listPositions().find((p) => p.product === product)
+      if (pos?.avgEntry && Number.isFinite(pos.avgEntry) && pos.avgEntry > 0) lastBuyPrice = pos.avgEntry
+    }
+    return { chart, fills, lastBuyPrice }
   }
 
   /**

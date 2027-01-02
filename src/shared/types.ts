@@ -420,3 +420,19 @@ export interface ChartPayload {
   rsi: (number | null)[]
   atr: (number | null)[]
 }
+
+export interface PositionChartFill {
+  /** fill time in ms since epoch */
+  time: number
+  side: string
+  price: number
+  size: number
+}
+
+export interface PositionChartPayload {
+  chart: ChartPayload
+  /** Fills within the loaded candle window (markers may be clipped to visible zoom). */
+  fills: PositionChartFill[]
+  /** Most recent BUY fill price (falls back to avg entry when no buy fill is recorded). */
+  lastBuyPrice: number | null
+}

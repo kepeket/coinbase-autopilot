@@ -1,6 +1,6 @@
 /// <reference types="vite/client" />
 
-import type { DashboardState, ChartPayload, AppInfo, UpdateInfo } from '../../shared/types'
+import type { DashboardState, ChartPayload, PositionChartPayload, AppInfo, UpdateInfo } from '../../shared/types'
 import type {
   CompanionPairing,
   CompanionPushTestResult,
@@ -42,6 +42,7 @@ export interface AppApi {
   positions: {
     close(product: string): Promise<{ result: { ok: boolean; message: string }; state: DashboardState }>
     setExcluded(product: string, excluded: boolean): Promise<DashboardState>
+    chart(product: string, range: string): Promise<PositionChartPayload>
   }
   chart: { get(product: string, granularity: string): Promise<ChartPayload> }
   learnings: { list(): Promise<LearningsList> }

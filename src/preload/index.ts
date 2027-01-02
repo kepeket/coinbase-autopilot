@@ -43,7 +43,8 @@ const api = {
   },
   positions: {
     close: (product: string) => ipcRenderer.invoke('positions:close', product),
-    setExcluded: (product: string, excluded: boolean) => ipcRenderer.invoke('positions:setExcluded', product, Boolean(excluded))
+    setExcluded: (product: string, excluded: boolean) => ipcRenderer.invoke('positions:setExcluded', product, Boolean(excluded)),
+    chart: (product: string, range: string) => ipcRenderer.invoke('positions:chart', product, range)
   },
   chart: {
     get: (product: string, granularity: string) => ipcRenderer.invoke('chart:get', product, granularity)
