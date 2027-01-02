@@ -172,3 +172,36 @@ Proposed shape (keep it safe and auditable):
    decision TTL)? Cost budget per day? Does it see raw tabular state or the same summaries the
    strategy/runtime uses? How to benchmark non-deterministic decisions (record snapshots + shadow
    outcomes)? How to make it aware of locked cash/stale orders?
+
+---
+
+## Live observation — 2027-01-02: manual micro-trades (TRUST / HIGH / AST)
+
+Manual Coinbase-app buys in tokens outside the bot's normal flow:
+
+- **TRUST-USDC** (not in CLI spot universe): bought 147.1 @ 0.0674183 at 09:59 UTC (taker,
+  $9.92 notional + $0.0496 fee), sold 147.1 @ 0.07126 at 14:33 UTC (maker, $10.48 notional −
+  $0.0262 fee) → **net +$0.49 (+4.91%)** in ~4.5h; gross +$0.57, fees $0.076 (≈15% of the gross
+  profit).
+- **HIGH-USDC** (in CLI universe, limit-only orderbook) and **AST-USDC** (not in CLI universe):
+  manual entries later the same day; HIGH/AST marks plus fees dragged the day to −5.96% even
+  though TRUST closed green. Manual positions also count in equity/day P&L, so they influence the
+  strategy's daily-loss stop and goal tracking.
+
+What "getting good at micro-transactions" needs:
+
+- **Fee-aware round trips**: with current fees a taker entry + maker exit costs ~0.75% (maker/maker
+  ~0.5%, taker/taker ~1%); a $10 position earning $0.50 has $0.08 eaten by fees. Prefer maker
+  entries/exits and demand a minimum expected move after fees (already in `fees.ts` math).
+- **Tradable universe first**: check `coinbase products list product_type==SPOT` before planning a
+  setup — CLI can't trade unsupported pairs (TRUST/AST) and limit-only books (HIGH) reject market
+  exits. The Positions page toggle marks excluded manual positions, and the bot warns for
+  untradable holdings.
+- **Momentum profile mismatch**: current selective-momentum strategy caps `pct24` at 30% and scores
+  top-12 by blend; spikes like HIGH (+57% 24h) are filtered out, while TRUST/AST-like picks are
+  often outside the scan. A separate "micro momentum" bucket would need its own entry/exit rules
+  (higher volatility tolerance, smaller size, mandatory maker exit, hard day-loss cap) and should
+  be tested in the strategy lab before any live use.
+- **Position size vs. risk**: $10 trades cannot move equity meaningfully; same percentage edge on
+  larger size has proportionally more fee dollars but same % cost — size should follow the
+  strategy's risk budget, not ad-hoc app buys.
