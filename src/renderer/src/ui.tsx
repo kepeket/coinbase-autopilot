@@ -60,7 +60,7 @@ export function Badge({ tone = 'slate', children, className }: { tone?: Tone; ch
     gold: 'bg-amber-400/15 text-amber-200 border-amber-300/40 shadow-[0_0_12px_rgba(251,191,36,0.12)]'
   }
   return (
-    <span className={clsx('inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium leading-none', tones[tone], className)}>
+    <span className={clsx('inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-medium leading-none', tones[tone], className)}>
       {children}
     </span>
   )

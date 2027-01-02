@@ -3,6 +3,11 @@
 All notable changes to **Autopilot — Coinbase Trader** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses semantic versioning.
 
+## [0.9.29] — 2027-01-02
+
+### Changed
+- Positions card badges shortened and no longer wrap: `manual only` (not in Coinbase CLI universe) and `bot off` (excluded from bot trading), with tooltips; toggle row renamed to "Bot trading on / Bot trading off". Untradable-position banner hidden for positions the user already excluded. Mobile position badges match (`Manual only` / `Bot off`).
+
 ## [0.9.28] — 2027-01-02
 
 ### Added

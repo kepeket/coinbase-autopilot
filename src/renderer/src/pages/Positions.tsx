@@ -67,16 +67,18 @@ export default function Positions({ state, refresh }: { state: DashboardState; r
                 </Badge>
               ) : null}
               {p.tradable === false ? (
-                <span title="Not in the Coinbase CLI products list — manage manually in Coinbase">
+                <span title="Not in the Coinbase CLI products list — manage it in the Coinbase app">
                   <Badge tone="red" className="px-1.5 py-0 text-[9px]">
-                    manual · CLI can't trade
+                    manual only
                   </Badge>
                 </span>
               ) : null}
               {p.excluded ? (
-                <Badge tone="amber" className="px-1.5 py-0 text-[9px]">
-                  excluded
-                </Badge>
+                <span title="Excluded from bot trading: no auto exits, stops, ratchets or entries">
+                  <Badge tone="amber" className="px-1.5 py-0 text-[9px]">
+                    bot off
+                  </Badge>
+                </span>
               ) : null}
             </div>
             <div className="truncate text-[10px] tabular-nums text-slate-500">
@@ -166,10 +168,10 @@ export default function Positions({ state, refresh }: { state: DashboardState; r
 
         <div className="mt-2 flex items-start justify-between gap-2 rounded-lg border border-white/[0.06] bg-black/20 px-2 py-1.5">
           <div className="min-w-0">
-            <div className="text-[10px] font-medium text-slate-300">{p.excluded ? 'Excluded from bot' : 'Bot manages this position'}</div>
+            <div className="text-[10px] font-medium text-slate-300">{p.excluded ? 'Bot trading off' : 'Bot trading on'}</div>
             <div className="text-[9px] leading-snug text-slate-500">
               {p.excluded
-                ? 'No auto exits, stops, ratchets or entries on it. Resting exchange orders stay live.'
+                ? 'Ignored by the bot: no auto exits, stops, ratchets or entries. Resting exchange orders stay live.'
                 : 'Auto exits, protective stops/TPs, ratchets and position slots apply.'}
             </div>
           </div>

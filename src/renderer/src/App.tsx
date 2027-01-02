@@ -315,7 +315,7 @@ export default function App() {
         ) : null}
 
         {(() => {
-          const untradable = state.positions.filter((p) => p.tradable === false)
+          const untradable = state.positions.filter((p) => p.tradable === false && !p.excluded)
           if (!untradable.length) return null
           return (
             <div className="mx-6 mt-3 flex items-start gap-2 rounded-xl border border-amber-300/30 bg-amber-400/[0.08] px-3 py-2 text-xs text-amber-100">
