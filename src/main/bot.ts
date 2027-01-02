@@ -877,8 +877,64 @@ export class Bot {
       this.settings.mode === 'paper'
         ? await this.reconcilePaper(productMap, auth)
         : await this.reconcileLive(productMap, auth, this.isDryRun())
+    this.pruneExcludedPositions()
     this.computeDay()
     this.recordEquitySnapshot()
+  }
+
+  /** Products the user marked "excluded from bot trading" (manual holdings). */
+  excludedPositions(): string[] {
+    const raw = this.db.kvGet<any>('excluded_positions')
+    return Array.isArray(raw) ? raw.filter((x: any) => typeof x === 'string' && x) : []
+  }
+
+  private excludedSet(): Set<string> {
+    return new Set(this.excludedPositions())
+  }
+
+  /** Drop exclusions for positions that are no longer held (so a later bot entry is managed normally). */
+  private pruneExcludedPositions(): void {
+    if (!this.snapshot.connected) return
+    const cur = this.excludedPositions()
+    if (!cur.length) return
+    const held = new Set(this.snapshot.positions.map((p) => p.product))
+    const next = cur.filter((p) => held.has(p))
+    if (next.length !== cur.length) this.db.kvSet('excluded_positions', next)
+  }
+
+  /** Exclude a position from all bot trading (manual toggle on the Positions page). */
+  setPositionExcluded(product: string, excluded: boolean): void {
+    const cur = new Set(this.excludedPositions())
+    if (excluded) cur.add(product)
+    else cur.delete(product)
+    const next = [...cur].sort()
+    this.db.kvSet('excluded_positions', next)
+    this.db.addAudit('user', 'position.exclude', { product, excluded })
+    this.logDecision(null, excluded ? 'position.excluded' : 'position.included',
+      excluded
+        ? `${product} excluded from bot trading — no auto exits, stops, ratchets or new entries on it`
+        : `${product} returned to bot trading`,
+      { product, excluded })
+    this.onChange()
+  }
+
+  /** Positions visible to strategies/auto-management (excluded manual holdings are hidden). */
+  private strategyPositions(): PositionView[] {
+    const ex = this.excludedSet()
+    if (!ex.size) return this.snapshot.positions
+    return this.snapshot.positions.filter((p) => !ex.has(p.product))
+  }
+
+  private strategyCandidates(): Candidate[] {
+    const ex = this.excludedSet()
+    if (!ex.size) return this.candidates
+    return this.candidates.filter((c) => !ex.has(c.product))
+  }
+
+  private strategyOpenOrders(): OrderView[] {
+    const ex = this.excludedSet()
+    if (!ex.size) return this.snapshot.openOrders
+    return this.snapshot.openOrders.filter((o) => !ex.has(o.productId))
   }
 
   private async reconcileLive(productMap: Map<string, ProductInfo>, auth: AuthStatus, dryRun = false): Promise<Snapshot> {
@@ -1200,6 +1256,45 @@ export class Bot {
     return Math.ceil(positionsValue * cushion * 100) / 100
   }
 
+  /**
+   * Warn once per holding when a position exists on Coinbase but its pair is not in the CLI
+   * products list (e.g. tokens tradable only in the Coinbase app/DEX). The bot can value it via
+   * the quote fallback but cannot place stops, TPs or exits, and strategies skip it.
+   */
+  private warnUntradablePositions(cycleId: string | null): void {
+    if (this.snapshot.paper || !this.snapshot.connected) return
+    const previous = this.db.kvGet<Record<string, boolean>>('untradable_positions') || {}
+    const excluded = this.excludedSet()
+    const next: Record<string, boolean> = {}
+    for (const p of this.snapshot.positions) {
+      if (this.snapshot.products.has(p.product)) continue
+      if (excluded.has(p.product)) continue
+      next[p.product] = true
+      if (!previous[p.product]) {
+        const value = p.marketValue > 0 ? ` (~$${p.marketValue.toFixed(2)})` : ''
+        this.logDecision(
+          cycleId,
+          'position.untradable',
+          `Manual holding ${p.product} ${p.qty}${value} is not tradable through the Coinbase CLI — no bot stop/TP or exit. Manage it manually in Coinbase.`,
+          { product: p.product, base: p.base, qty: p.qty, marketValue: p.marketValue, avgEntry: p.avgEntry, stopPrice: p.stopPrice ?? null, tpPrice: p.tpPrice ?? null }
+        )
+      }
+    }
+    for (const product of Object.keys(previous)) {
+      if (next[product]) continue
+      const stillHeld = this.snapshot.positions.some((p) => p.product === product)
+      this.logDecision(
+        cycleId,
+        'position.untradable_cleared',
+        stillHeld ? `${product} marked excluded from bot trading` : `Untradable holding ${product} is no longer held`,
+        { product }
+      )
+    }
+    if (Object.keys(previous).length !== Object.keys(next).length || Object.keys(next).some((k) => !previous[k])) {
+      this.db.kvSet('untradable_positions', next)
+    }
+  }
+
   // ---------------- cycle ----------------
 
   async runCycle(): Promise<void> {
@@ -1210,6 +1305,7 @@ export class Bot {
       this.lastError = undefined
       this.lastErrorSource = null
       await this.reconcile()
+      this.warnUntradablePositions(cycleId)
       this.approvals.expireOld()
       if (this.snapshot.connected && this.dayState && !this.settings.killSwitch) {
         const dryRun = this.isDryRun()
@@ -1257,9 +1353,9 @@ export class Bot {
           settings,
           fees,
           day,
-          positions: this.snapshot.positions,
-          openOrders: this.snapshot.openOrders,
-          candidates,
+          positions: this.strategyPositions(),
+          openOrders: this.strategyOpenOrders(),
+          candidates: this.strategyCandidates(),
           usdcAvailable: this.snapshot.usdc.available,
           equity,
           products: this.snapshot.products,
@@ -1303,8 +1399,8 @@ export class Bot {
             fees,
             usdcAvailable: this.snapshot.usdc.available,
             equity,
-            positions: this.snapshot.positions,
-            openOrders: this.snapshot.openOrders,
+            positions: this.strategyPositions(),
+            openOrders: this.strategyOpenOrders(),
             products: this.snapshot.products,
             cooldownUntil: this.activeCooldownUntil() || undefined,
             riskOffProducts,
@@ -1464,9 +1560,9 @@ export class Bot {
         settings,
         fees,
         day,
-        positions: this.snapshot.positions,
-        openOrders: this.snapshot.openOrders,
-        candidates: this.candidates,
+        positions: this.strategyPositions(),
+        openOrders: this.strategyOpenOrders(),
+        candidates: this.strategyCandidates(),
         usdcAvailable: this.snapshot.usdc.available,
         equity,
         products: this.snapshot.products,
@@ -1490,8 +1586,8 @@ export class Bot {
         fees,
         usdcAvailable: this.snapshot.usdc.available,
         equity,
-        positions: this.snapshot.positions,
-        openOrders: this.snapshot.openOrders,
+        positions: this.strategyPositions(),
+        openOrders: this.strategyOpenOrders(),
         products: this.snapshot.products,
         cooldownUntil: this.activeCooldownUntil() || undefined,
         floorTriggered: day.floorTriggered
@@ -2090,7 +2186,11 @@ export class Bot {
       day: this.dayState,
       dayHistory: history,
       equityCurve,
-      positions: this.snapshot.positions,
+      positions: this.snapshot.positions.map((p) => ({
+        ...p,
+        tradable: this.snapshot.products.has(p.product),
+        excluded: this.excludedSet().has(p.product)
+      })),
       sleeveRisk: summarizeSleeveRisk(this.snapshot.positions, this.snapshot.products, {
         exitFeeRate: this.fees.taker,
         limitGapPct: this.settings.policy.caps.limitGapPct

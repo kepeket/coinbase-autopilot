@@ -314,6 +314,21 @@ export default function App() {
           </div>
         ) : null}
 
+        {(() => {
+          const untradable = state.positions.filter((p) => p.tradable === false)
+          if (!untradable.length) return null
+          return (
+            <div className="mx-6 mt-3 flex items-start gap-2 rounded-xl border border-amber-300/30 bg-amber-400/[0.08] px-3 py-2 text-xs text-amber-100">
+              <ShieldCheck size={14} className="mt-0.5 shrink-0 text-amber-300" />
+              <span>
+                <strong>Manual holding outside the tradable universe:</strong>{' '}
+                {untradable.map((p) => `${p.product} (${p.qty})`).join(', ')} — the Coinbase CLI doesn't list{' '}
+                {untradable.length === 1 ? 'this pair' : 'these pairs'}, so the bot can't place stops/TPs or exit; manage in Coinbase.
+              </span>
+            </div>
+          )
+        })()}
+
         <main className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
           {nav === 'overview' ? <Dashboard state={state} refresh={refresh} /> : null}
           {nav === 'positions' ? <Positions state={state} refresh={refresh} /> : null}

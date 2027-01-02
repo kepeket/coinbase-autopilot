@@ -74,6 +74,10 @@ function mapDecision(d: DecisionView): AlertDraft | null {
       if (action === 'stop.ratchet') return null
       return { kind: d.kind, severity: 'good', title: 'Trade executed', body: clip(d.summary), ...noPush }
     }
+    case 'position.untradable':
+      return { kind: d.kind, severity: 'warning', title: 'Untradable holding (unprotected)', body: clip(d.summary, 280), push: true }
+    case 'position.untradable_cleared':
+      return { kind: d.kind, severity: 'info', title: 'Untradable holding cleared', body: clip(d.summary), ...noPush }
     case 'intent.failed':
       return { kind: d.kind, severity: 'critical', title: 'Order failed', body: clip(d.summary), push: true }
     case 'cycle.error':

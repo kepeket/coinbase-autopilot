@@ -164,6 +164,13 @@ export function registerIpc(opts: {
     })
   )
   ipcMain.handle(
+    'positions:setExcluded',
+    wrap((_e: any, product: string, excluded: boolean) => {
+      bot.setPositionExcluded(String(product), Boolean(excluded))
+      return bot.getState()
+    })
+  )
+  ipcMain.handle(
     'chart:get',
     wrap(async (_e: any, product: string, granularity: string) => bot.getChart(String(product), String(granularity || '1h')))
   )

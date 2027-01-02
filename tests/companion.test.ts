@@ -659,6 +659,24 @@ describe('alert engine', () => {
 
     db.close()
   })
+
+  it('warns with push for untradable manual holdings and quiet when cleared', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'companion-alerts-untradable-'))
+    const db = new Db(join(dir, 'test.db'))
+    const state = makeState()
+    const engine = new AlertEngine({ db, getState: () => state })
+    await engine.tick()
+    db.addDecision(null, 'position.untradable', 'Manual holding TRUST-USDC is not tradable through the Coinbase CLI', { product: 'TRUST-USDC' }, 'production')
+    const created = await engine.tick()
+    expect(created.map((a) => a.kind)).toEqual(['position.untradable'])
+    expect(created[0].severity).toBe('warning')
+    expect(created[0].push).toBe(true)
+    db.addDecision(null, 'position.untradable_cleared', 'Untradable holding TRUST-USDC is no longer held', { product: 'TRUST-USDC' }, 'production')
+    const cleared = await engine.tick()
+    expect(cleared.map((a) => a.kind)).toEqual(['position.untradable_cleared'])
+    expect(cleared[0].push).toBe(false)
+    db.close()
+  })
 })
 
 describe('push service keys', () => {

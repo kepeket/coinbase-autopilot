@@ -42,7 +42,8 @@ const api = {
     apply: (messageId: number) => ipcRenderer.invoke('chat:apply', messageId)
   },
   positions: {
-    close: (product: string) => ipcRenderer.invoke('positions:close', product)
+    close: (product: string) => ipcRenderer.invoke('positions:close', product),
+    setExcluded: (product: string, excluded: boolean) => ipcRenderer.invoke('positions:setExcluded', product, Boolean(excluded))
   },
   chart: {
     get: (product: string, granularity: string) => ipcRenderer.invoke('chart:get', product, granularity)

@@ -123,6 +123,32 @@ function makeBot() {
   return { db, adapter, bot, lastClose }
 }
 
+describe('position exclusion from bot trading', () => {
+  it('persists exclusion for held positions and prunes it when the position disappears', async () => {
+    const { adapter, bot } = makeBot()
+    bot.updateSettings({ mode: 'dryrun' })
+    adapter.accounts = [
+      { currency: 'USDC', available_balance: { value: '100' }, hold: { value: '0' } },
+      { currency: 'TEST', available_balance: { value: '10' }, hold: { value: '0' } }
+    ]
+    await bot.reconcile()
+    expect(bot.getState().positions.find((p) => p.product === 'TEST-USDC')?.excluded).toBeFalsy()
+
+    bot.setPositionExcluded('TEST-USDC', true)
+    expect(bot.excludedPositions()).toEqual(['TEST-USDC'])
+    expect(bot.getState().positions.find((p) => p.product === 'TEST-USDC')?.excluded).toBe(true)
+
+    bot.setPositionExcluded('TEST-USDC', false)
+    expect(bot.excludedPositions()).toEqual([])
+    expect(bot.getState().positions.find((p) => p.product === 'TEST-USDC')?.excluded).toBe(false)
+
+    bot.setPositionExcluded('TEST-USDC', true)
+    adapter.accounts = [{ currency: 'USDC', available_balance: { value: '100' }, hold: { value: '0' } }]
+    await bot.reconcile()
+    expect(bot.excludedPositions()).toEqual([])
+  })
+})
+
 describe('bot end-to-end (paper mode, fake adapter)', () => {
   it('scans, requests approval, enters, ratchets the stop on strength and respects kill switch', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'trader-bot-'))

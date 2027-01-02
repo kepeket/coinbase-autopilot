@@ -201,6 +201,10 @@ export interface PositionView {
   trailing?: { hwm: number; lastMoveAt?: number; trailPct?: number }
   /** Set when the position was opened by the aggressive high-volatility sleeve. */
   sleeve?: 'highVol' | 'standard'
+  /** False when the Coinbase CLI products list doesn't include this pair (manual/unsupported holding). */
+  tradable?: boolean
+  /** True when the user excluded this position from bot trading (no bot exits, stops, ratchets or entries on it). */
+  excluded?: boolean
 }
 
 /** Stop-loss risk weighting between normal R:R positions and the high-risk equity bucket. */

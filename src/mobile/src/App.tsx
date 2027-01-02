@@ -209,6 +209,8 @@ function PositionCard({ p }: { p: CompanionPosition }) {
         <span className="w-[92px] shrink-0 whitespace-nowrap text-right text-[10px] tabular-nums text-slate-400">{share.toFixed(1)}% of equity</span>
       </div>
       <div className="mt-2.5 flex flex-wrap gap-1.5">
+        {p.tradable === false ? <Badge tone="red">Manual · CLI can’t trade</Badge> : null}
+        {p.excluded ? <Badge tone="amber">Excluded from bot</Badge> : null}
         {p.stopPrice != null ? <Badge tone="amber">Stop {fmtPrice(p.stopPrice)}</Badge> : <Badge tone="slate">No stop</Badge>}
         {p.trailing?.hwm ? <Badge tone="violet">HWM {fmtPrice(p.trailing.hwm)}{p.trailing.trailPct ? ` · ${(p.trailing.trailPct * 100).toFixed(1)}%` : ''}</Badge> : null}
         {p.tpPrice != null ? <Badge tone="green">TP {fmtPrice(p.tpPrice)}</Badge> : null}

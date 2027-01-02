@@ -39,7 +39,10 @@ export interface AppApi {
     send(text: string): Promise<{ message: any; state: DashboardState }>
     apply(messageId: number): Promise<{ ok: boolean; state: DashboardState }>
   }
-  positions: { close(product: string): Promise<{ result: { ok: boolean; message: string }; state: DashboardState }> }
+  positions: {
+    close(product: string): Promise<{ result: { ok: boolean; message: string }; state: DashboardState }>
+    setExcluded(product: string, excluded: boolean): Promise<DashboardState>
+  }
   chart: { get(product: string, granularity: string): Promise<ChartPayload> }
   learnings: { list(): Promise<LearningsList> }
   strategies: {

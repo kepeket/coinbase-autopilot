@@ -2,11 +2,25 @@ import React, { useState } from 'react'
 import { ShieldAlert, TrendingUp, TrendingDown, X, Layers, Flame } from 'lucide-react'
 import type { DashboardState, PositionView } from '../../../shared/types'
 import { stopRiskUsdc } from '../../../shared/positions'
-import { Badge, Card, EmptyState, Progress, fmtNum, fmtPct, fmtToken, fmtUsd, timeAgo } from '../ui'
+import { Badge, Card, EmptyState, Progress, Toggle, fmtNum, fmtPct, fmtToken, fmtUsd, timeAgo } from '../ui'
 
 export default function Positions({ state, refresh }: { state: DashboardState; refresh: () => Promise<void> }) {
   const [busy, setBusy] = useState<string | null>(null)
+  const [excludeBusy, setExcludeBusy] = useState<string | null>(null)
   const [msg, setMsg] = useState<string | null>(null)
+
+  async function toggleExcluded(p: PositionView, excluded: boolean) {
+    setExcludeBusy(p.product)
+    setMsg(null)
+    try {
+      await window.api.positions.setExcluded(p.product, excluded)
+      await refresh()
+    } catch (e: any) {
+      setMsg(e?.message || String(e))
+    } finally {
+      setExcludeBusy(null)
+    }
+  }
   const totalEquity =
     state.day?.equity ??
     state.positions.reduce((s, p) => s + p.marketValue, 0) + state.usdc.available + state.usdc.hold
@@ -52,14 +66,26 @@ export default function Positions({ state, refresh }: { state: DashboardState; r
                   risky
                 </Badge>
               ) : null}
+              {p.tradable === false ? (
+                <span title="Not in the Coinbase CLI products list — manage manually in Coinbase">
+                  <Badge tone="red" className="px-1.5 py-0 text-[9px]">
+                    manual · CLI can't trade
+                  </Badge>
+                </span>
+              ) : null}
+              {p.excluded ? (
+                <Badge tone="amber" className="px-1.5 py-0 text-[9px]">
+                  excluded
+                </Badge>
+              ) : null}
             </div>
             <div className="truncate text-[10px] tabular-nums text-slate-500">
               Qty {fmtToken(p.qty)} · avail {fmtToken(p.available)}
             </div>
           </div>
           <button
-            title={busy === p.product ? 'Closing…' : `Close ${p.product}`}
-            disabled={busy === p.product || state.settings.killSwitch}
+            title={p.tradable === false ? 'Not tradable via Coinbase CLI — manage manually in Coinbase' : busy === p.product ? 'Closing…' : `Close ${p.product}`}
+            disabled={busy === p.product || state.settings.killSwitch || p.tradable === false}
             onClick={() => closePosition(p.product)}
             className="rounded-md border border-rose-400/20 bg-rose-500/10 p-1 text-rose-300 transition hover:bg-rose-500/20 disabled:opacity-30"
           >
@@ -136,6 +162,24 @@ export default function Positions({ state, refresh }: { state: DashboardState; r
           {p.trailing?.lastMoveAt ? (
             <span className="ml-auto text-[9px] text-slate-500">moved {timeAgo(new Date(p.trailing.lastMoveAt).toISOString())}</span>
           ) : null}
+        </div>
+
+        <div className="mt-2 flex items-start justify-between gap-2 rounded-lg border border-white/[0.06] bg-black/20 px-2 py-1.5">
+          <div className="min-w-0">
+            <div className="text-[10px] font-medium text-slate-300">{p.excluded ? 'Excluded from bot' : 'Bot manages this position'}</div>
+            <div className="text-[9px] leading-snug text-slate-500">
+              {p.excluded
+                ? 'No auto exits, stops, ratchets or entries on it. Resting exchange orders stay live.'
+                : 'Auto exits, protective stops/TPs, ratchets and position slots apply.'}
+            </div>
+          </div>
+          <div className="shrink-0 pt-0.5">
+            <Toggle
+              checked={p.excluded !== true}
+              disabled={excludeBusy === p.product}
+              onChange={(botManages) => void toggleExcluded(p, !botManages)}
+            />
+          </div>
         </div>
       </Card>
     )

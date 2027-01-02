@@ -3,6 +3,16 @@
 All notable changes to **Autopilot — Coinbase Trader** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses semantic versioning.
 
+## [0.9.28] — 2027-01-02
+
+### Added
+- **Per-position "Bot manages this position" toggle** on the Positions page: switch a manual holding off to exclude it from bot trading (no auto exits, stop.ratchet/tp.set protection, position slots or new entries on that product). Persisted in `kv.excluded_positions` (audit `position.exclude`, decision `position.excluded` / `position.included`), pruned automatically when the position is closed; excluded badge shown on desktop position cards and mobile positions.
+- **Untradable/manual position guard**: bot logs `position.untradable` once per holding not in the Coinbase CLI products list (e.g. TRUST-USDC, AST-USDC) with a warning decision, push alert and desktop banner, explaining that the bot cannot place stops/TPs or exit and it must be managed in Coinbase; logs `position.untradable_cleared` when gone or excluded.
+- Positions card now shows `manual · CLI can't trade` for pairs outside the CLI universe and disables close for them; `PositionView.tradable` and `PositionView.excluded` expose this state to desktop/mobile.
+
+### Changed
+- Strategy-lab re-entry experiments after the daily loss stop (cooldowns 60/90m, breadth filters, stricter re-entry gate, half/full size over 60 days) all increased max drawdown from 15% to 22–25%; the live strategy keeps the rest-of-day halt unchanged.
+
 ## [0.9.27] — 2027-01-02
 
 ### Added
