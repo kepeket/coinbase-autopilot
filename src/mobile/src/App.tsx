@@ -4,41 +4,57 @@ import {
   Bell,
   Bot,
   BrainCircuit,
+  CalendarDays,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Clock,
+  FlaskConical,
   House,
   Inbox,
   Info,
+  Lightbulb,
   LoaderCircle,
   Lock,
+  MessageSquare,
   RefreshCw,
+  Search,
+  Send,
   ShieldAlert,
   ShieldCheck,
   Smartphone,
   Snowflake,
+  Sparkles,
   TrendingDown,
   TrendingUp,
+  User,
   Wifi,
   WifiOff,
   X
 } from 'lucide-react'
 import { ACTION_LABELS } from '@shared/types'
-import type { ApprovalView } from '@shared/types'
+import type { ApprovalView, ChatMessage } from '@shared/types'
+import type { Lesson } from '@shared/learnings'
+import type { StrategyBench, StrategyDayResult, StrategyEntry } from '@shared/strategies'
 import { dayDisplayStatus } from '@shared/day'
 import type {
   CompanionAlertSeverity,
   CompanionAlertView,
   CompanionAlertsPayload,
   CompanionApprovalsPayload,
+  CompanionChatPayload,
+  CompanionLearningsPayload,
   CompanionOverview,
   CompanionPosition,
-  CompanionSessionInfo
+  CompanionSessionInfo,
+  CompanionStrategyDetailPayload,
+  CompanionStrategyListPayload
 } from '@shared/companion'
 import { api, ApiError, onUnauthorized, setCsrfToken, type SessionResponse } from './api'
 import { clamp, clockTime, fmtPct, fmtPrice, fmtQty, fmtUsd, timeAgo, utcTime } from './format'
 
-type Tab = 'overview' | 'approvals' | 'alerts'
+type Tab = 'overview' | 'approvals' | 'alerts' | 'learnings' | 'strategies' | 'chat'
 type Toast = { tone: 'ok' | 'err' | 'info'; text: string }
 
 function Card({ className = '', children }: { className?: string; children: React.ReactNode }) {
@@ -776,6 +792,613 @@ function AlertsView({ payload, onMarkRead, onOpenApprovals }: { payload: Compani
 }
 
 // ---------------------------------------------------------------------------
+// Learnings
+// ---------------------------------------------------------------------------
+
+function renderInlineMd(text: string, keyPrefix: string): React.ReactNode[] {
+  const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g)
+  return parts.map((part, i) => {
+    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+      return (
+        <strong key={`${keyPrefix}-${i}`} className="font-semibold text-slate-100">
+          {part.slice(2, -2)}
+        </strong>
+      )
+    }
+    if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
+      return (
+        <code key={`${keyPrefix}-${i}`} className="rounded bg-white/[0.07] px-1 py-0.5 font-mono text-[11px] text-emerald-200">
+          {part.slice(1, -1)}
+        </code>
+      )
+    }
+    return <React.Fragment key={`${keyPrefix}-${i}`}>{part}</React.Fragment>
+  })
+}
+
+/** Minimal safe markdown (headings, bullets, bold, inline code) — mirrors the desktop lesson view. */
+function LessonMarkdown({ body }: { body: string }) {
+  const blocks: React.ReactNode[] = []
+  const lines = body.replace(/\r\n/g, '\n').split('\n')
+  let bullets: string[] = []
+  let para: string[] = []
+  const flushBullets = () => {
+    if (!bullets.length) return
+    const items = bullets
+    bullets = []
+    blocks.push(
+      <ul key={`ul-${blocks.length}`} className="ml-4 list-disc space-y-1">
+        {items.map((item, i) => (
+          <li key={i}>{renderInlineMd(item, `b-${blocks.length}-${i}`)}</li>
+        ))}
+      </ul>
+    )
+  }
+  const flushPara = () => {
+    if (!para.length) return
+    const text = para.join(' ')
+    para = []
+    blocks.push(<p key={`p-${blocks.length}`}>{renderInlineMd(text, `p-${blocks.length}`)}</p>)
+  }
+  for (const raw of lines) {
+    const t = raw.trim()
+    if (!t) {
+      flushPara()
+      flushBullets()
+      continue
+    }
+    if (/^#{1,6}\s+/.test(t)) {
+      flushPara()
+      flushBullets()
+      blocks.push(
+        <h4 key={`h-${blocks.length}`} className="pt-1 text-[11px] font-semibold uppercase tracking-wider text-slate-200">
+          {renderInlineMd(t.replace(/^#{1,6}\s+/, ''), `h-${blocks.length}`)}
+        </h4>
+      )
+      continue
+    }
+    if (/^[-*]\s+/.test(t)) {
+      flushPara()
+      bullets.push(t.replace(/^[-*]\s+/, ''))
+      continue
+    }
+    if (/^\d+\.\s+/.test(t)) {
+      flushPara()
+      bullets.push(t.replace(/^\d+\.\s+/, ''))
+      continue
+    }
+    para.push(t)
+  }
+  flushPara()
+  flushBullets()
+  return <div className="space-y-2.5 text-[12.5px] leading-relaxed text-slate-300">{blocks}</div>
+}
+
+function formatLessonDate(date: string): string {
+  const d = new Date(`${date}T00:00:00.000Z`)
+  if (!Number.isFinite(d.getTime())) return date
+  return d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })
+}
+
+function LearningsView({ payload }: { payload: CompanionLearningsPayload | null }) {
+  const [query, setQuery] = useState('')
+  const [tag, setTag] = useState<string | null>(null)
+  const [openDate, setOpenDate] = useState<string | null>(null)
+
+  const lessons: Lesson[] = payload?.lessons ?? []
+  const tags = useMemo(() => {
+    const s = new Set<string>()
+    for (const l of lessons) for (const t of l.tags || []) s.add(t)
+    return [...s].sort()
+  }, [lessons])
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    return lessons.filter((l) => {
+      if (tag && !(l.tags || []).includes(tag)) return false
+      if (!q) return true
+      return [l.title, l.summary, l.body, l.key, ...(l.tags || []), ...(l.evidence || [])].join(' ').toLowerCase().includes(q)
+    })
+  }, [lessons, query, tag])
+
+  if (!payload) {
+    return (
+      <div className="flex items-center justify-center gap-2 py-20 text-sm text-slate-400">
+        <LoaderCircle size={16} className="animate-spin text-emerald-400" /> Loading lessons…
+      </div>
+    )
+  }
+
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 text-sm font-semibold text-slate-200">
+          <Lightbulb size={15} className="text-amber-300" /> Daily lessons
+        </div>
+        <span className="text-[10px] text-slate-500">{lessons.length} lesson{lessons.length === 1 ? '' : 's'}</span>
+      </div>
+
+      {lessons.length > 0 ? (
+        <div className="space-y-2">
+          <div className="relative">
+            <Search size={13} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
+            <input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search lessons…"
+              className="w-full rounded-xl border border-white/10 bg-black/30 py-2.5 pl-8 pr-3 text-xs text-slate-100 outline-none placeholder:text-slate-600 focus:border-emerald-400/40"
+            />
+          </div>
+          {tags.length ? (
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                onClick={() => setTag(null)}
+                className={
+                  'rounded-full border px-2.5 py-1 text-[10px] transition ' +
+                  (tag === null ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-300' : 'border-white/10 text-slate-400')
+                }
+              >
+                all
+              </button>
+              {tags.map((t) => (
+                <button
+                  key={t}
+                  onClick={() => setTag(tag === t ? null : t)}
+                  className={
+                    'rounded-full border px-2.5 py-1 text-[10px] transition ' +
+                    (tag === t ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-300' : 'border-white/10 text-slate-400')
+                  }
+                >
+                  {t}
+                </button>
+              ))}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
+      {lessons.length === 0 ? (
+        <Card className="flex flex-col items-center gap-2 px-6 py-9 text-center">
+          <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-amber-400/10 text-amber-300"><Lightbulb size={22} /></div>
+          <div className="text-sm font-medium text-slate-200">No lessons published yet</div>
+          <div className="max-w-xs text-xs leading-relaxed text-slate-500">The scheduled job reviews the day that just closed and publishes one lesson here every UTC day.</div>
+        </Card>
+      ) : null}
+
+      {lessons.length > 0 && filtered.length === 0 ? (
+        <Card className="px-4 py-6 text-center text-xs text-slate-500">No matching lessons.</Card>
+      ) : null}
+
+      <div className="space-y-2.5">
+        {filtered.map((lesson) => {
+          const isOpen = openDate === lesson.date
+          return (
+            <Card key={lesson.date} className="overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setOpenDate(isOpen ? null : lesson.date)}
+                className="flex w-full items-start gap-2.5 px-3.5 py-3 text-left active:bg-white/[0.03]"
+              >
+                <span className="mt-0.5 shrink-0 text-slate-500">{isOpen ? <ChevronDown size={16} /> : <ChevronRight size={16} />}</span>
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2 text-[10px] text-slate-500">
+                    <span className="inline-flex items-center gap-1 text-slate-400"><CalendarDays size={11} /> {formatLessonDate(lesson.date)}</span>
+                    {lesson.source === 'seed' ? <Badge tone="slate">seed</Badge> : null}
+                  </div>
+                  <div className="mt-1 text-sm font-semibold leading-snug text-slate-100">{lesson.title}</div>
+                  {lesson.summary && lesson.summary !== lesson.title ? (
+                    <div className="mt-1 text-xs leading-relaxed text-slate-400">{lesson.summary}</div>
+                  ) : null}
+                  {lesson.tags?.length ? (
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {lesson.tags.map((t) => <Badge key={t} tone="violet">{t}</Badge>)}
+                    </div>
+                  ) : null}
+                </div>
+              </button>
+              {isOpen ? (
+                <div className="border-t border-white/[0.05] px-3.5 pb-3.5 pt-3">
+                  <LessonMarkdown body={lesson.body} />
+                  {lesson.evidence?.length ? (
+                    <div className="mt-3 rounded-xl border border-white/[0.06] bg-black/20 p-3">
+                      <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-500">Evidence from the logs</div>
+                      <ul className="space-y-1 text-[11px] leading-relaxed text-slate-400">
+                        {lesson.evidence.map((e, i) => (
+                          <li key={i} className="flex gap-1.5"><span className="text-slate-600">•</span><span>{e}</span></li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null}
+                  <div className="mt-3 flex flex-wrap items-center gap-2 text-[10px] text-slate-600">
+                    <span>generated {timeAgo(lesson.createdAt)}</span>
+                    {lesson.model ? <span>· {lesson.model}</span> : null}
+                  </div>
+                </div>
+              ) : null}
+            </Card>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Strategies (read-only on phone; activation stays on the desktop)
+// ---------------------------------------------------------------------------
+
+function pctOrDash(v: number | null | undefined, d = 2): string {
+  if (v == null || !Number.isFinite(v)) return '—'
+  return `${v >= 0 ? '+' : ''}${v.toFixed(d)}%`
+}
+
+function strategyStatusBadge(entry: StrategyEntry, activeId: string): React.ReactNode {
+  if (entry.id === activeId) return <Badge tone="green">active</Badge>
+  if (entry.id === 'builtin') return null
+  if (entry.eligibility?.eligible) return <Badge tone="green">eligible</Badge>
+  return <Badge tone="slate">not better</Badge>
+}
+
+function StrategyDetailPanel({ detail }: { detail: CompanionStrategyDetailPayload }) {
+  const bench: StrategyBench | null = detail.bench
+  const entry = detail.entry
+  const c = bench?.metrics
+  const b = bench?.baseline?.metrics
+  const days: StrategyDayResult[] = bench?.days ?? []
+  const sortedDays = [...days].sort((x, y) => y.date.localeCompare(x.date))
+  return (
+    <div className="mt-2 space-y-2.5">
+      {entry.description ? <div className="text-xs leading-relaxed text-slate-400">{entry.description}</div> : null}
+      {entry.eligibility?.reasons?.length ? (
+        <div className="rounded-lg border border-white/[0.06] bg-black/20 px-2.5 py-2 text-[10px] leading-relaxed text-slate-400">
+          {entry.eligibility.eligible ? (
+            <span className="text-emerald-300">Eligible for activation on the desktop.</span>
+          ) : (
+            <>
+              <span className="font-medium text-slate-300">Not activatable:</span> {entry.eligibility.reasons.join('; ')}
+            </>
+          )}
+        </div>
+      ) : null}
+      {entry.settingsPatch && Object.keys(entry.settingsPatch).length ? (
+        <details className="rounded-lg border border-white/[0.06] bg-black/20">
+          <summary className="cursor-pointer px-2.5 py-2 text-[11px] text-slate-400">Settings patch included</summary>
+          <pre className="max-h-56 overflow-auto border-t border-white/[0.05] px-2.5 py-2 text-[10px] leading-relaxed text-slate-400">{JSON.stringify(entry.settingsPatch, null, 2)}</pre>
+        </details>
+      ) : null}
+      {bench && c ? (
+        <>
+          <div className="grid grid-cols-2 gap-2">
+            <div className="rounded-lg border border-white/[0.07] bg-black/20 p-2.5">
+              <div className="text-[9px] uppercase tracking-wide text-slate-500">Candidate</div>
+              <div className="mt-1 text-[11px] text-slate-300 tabular-nums">{c.hits}/{c.days} hits · {pctOrDash(c.totalReturnPct, 1)}</div>
+              <div className="text-[10px] text-slate-500 tabular-nums">avg {pctOrDash(c.avgDayPct)} · worst {pctOrDash(c.worstDayPct)}</div>
+              <div className="text-[10px] text-slate-500 tabular-nums">maxDD {c.maxDrawdownPct.toFixed(1)}% · {c.totalTrades} trades</div>
+            </div>
+            {b ? (
+              <div className="rounded-lg border border-white/[0.07] bg-black/20 p-2.5">
+                <div className="text-[9px] uppercase tracking-wide text-slate-500">Built-in baseline</div>
+                <div className="mt-1 text-[11px] text-slate-400 tabular-nums">{b.hits}/{b.days} hits · {pctOrDash(b.totalReturnPct, 1)}</div>
+                <div className="text-[10px] text-slate-500 tabular-nums">avg {pctOrDash(b.avgDayPct)} · worst {pctOrDash(b.worstDayPct)}</div>
+                <div className="text-[10px] text-slate-500 tabular-nums">maxDD {b.maxDrawdownPct.toFixed(1)}% · {b.totalTrades} trades</div>
+              </div>
+            ) : null}
+          </div>
+          {bench.holdout ? (
+            <div className="rounded-lg border border-white/[0.06] bg-black/20 px-2.5 py-2 text-[10px] text-slate-400">
+              <span className="text-slate-500">Holdout ({bench.holdout.days}d): </span>
+              <span className="tabular-nums text-slate-200">{bench.holdout.hits}/{bench.holdout.days} hits · {pctOrDash(bench.holdout.totalReturnPct, 1)} · maxDD {bench.holdout.maxDrawdownPct.toFixed(1)}%</span>
+            </div>
+          ) : null}
+          {bench.meta ? (
+            <div className="text-[10px] leading-relaxed text-slate-600">
+              {bench.meta.products} products · {bench.meta.dates?.length ?? 0} days{bench.meta.dates?.length ? ` (${bench.meta.dates[0]} → ${bench.meta.dates[bench.meta.dates.length - 1]})` : ''} · code {bench.meta.codeHash}
+            </div>
+          ) : null}
+          {sortedDays.length ? (
+            <details className="rounded-lg border border-white/[0.06] bg-black/20">
+              <summary className="cursor-pointer px-2.5 py-2 text-[11px] text-slate-400">Day-by-day results ({sortedDays.length})</summary>
+              <div className="max-h-64 space-y-1 overflow-y-auto border-t border-white/[0.05] px-2.5 py-2 text-[10px]">
+                {sortedDays.map((d) => (
+                  <div key={d.date} className="flex items-center justify-between gap-2 tabular-nums">
+                    <span className="text-slate-500">{d.date}</span>
+                    <span className={d.pnlPct >= 0 ? 'text-emerald-300' : 'text-rose-300'}>{pctOrDash(d.pnlPct)}</span>
+                    <span className="text-slate-500">{d.hit ? 'hit' : d.status} · {d.trades}t</span>
+                  </div>
+                ))}
+              </div>
+            </details>
+          ) : null}
+        </>
+      ) : (
+        <div className="text-[11px] text-slate-500">No benchmark data available for this strategy yet.</div>
+      )}
+      {detail.code ? (
+        <details className="rounded-lg border border-white/[0.06] bg-black/20">
+          <summary className="cursor-pointer px-2.5 py-2 text-[11px] text-slate-400">Strategy code</summary>
+          <pre className="max-h-72 overflow-auto border-t border-white/[0.05] px-2.5 py-2 text-[10px] leading-relaxed text-slate-400">{detail.code}</pre>
+        </details>
+      ) : null}
+    </div>
+  )
+}
+
+function StrategiesView({ payload }: { payload: CompanionStrategyListPayload | null }) {
+  const [selected, setSelected] = useState<string | null>(null)
+  const [detail, setDetail] = useState<CompanionStrategyDetailPayload | null>(null)
+  const [detailLoading, setDetailLoading] = useState(false)
+  const [detailErr, setDetailErr] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!selected) return
+    let alive = true
+    setDetailLoading(true)
+    setDetailErr(null)
+    api
+      .strategyDetail(selected)
+      .then((res) => {
+        if (alive) setDetail(res)
+      })
+      .catch((e: any) => {
+        if (alive) setDetailErr(e?.message || 'Could not load strategy')
+      })
+      .finally(() => {
+        if (alive) setDetailLoading(false)
+      })
+    return () => {
+      alive = false
+    }
+  }, [selected, payload?.updatedAt])
+
+  if (!payload) {
+    return (
+      <div className="flex items-center justify-center gap-2 py-20 text-sm text-slate-400">
+        <LoaderCircle size={16} className="animate-spin text-emerald-400" /> Loading strategies…
+      </div>
+    )
+  }
+
+  const entries = [...payload.entries].sort((a, b) => {
+    if (a.id === payload.activeId) return -1
+    if (b.id === payload.activeId) return 1
+    if (a.id === 'builtin') return 1
+    if (b.id === 'builtin') return -1
+    return b.date.localeCompare(a.date)
+  })
+  const active = payload.entries.find((e) => e.id === payload.activeId)
+
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 text-sm font-semibold text-slate-200">
+          <FlaskConical size={15} className="text-cyan-300" /> Strategy lab
+        </div>
+        <Badge tone={payload.activeId === 'builtin' ? 'slate' : 'green'}>
+          active: {payload.activeId === 'builtin' ? 'built-in' : active?.name || payload.activeId}
+        </Badge>
+      </div>
+      <div className="rounded-xl border border-white/[0.06] bg-white/[0.025] px-3 py-2 text-[10px] leading-relaxed text-slate-500">
+        Read-only on the phone. Activation and reverting to the built-in strategy stay on the desktop.
+      </div>
+
+      <div className="space-y-2.5">
+        {entries.map((e) => {
+          const m = e.metrics
+          const isOpen = selected === e.id
+          return (
+            <Card key={e.id} className={isOpen ? 'border-emerald-400/30' : ''}>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelected(isOpen ? null : e.id)
+                  setDetail(null)
+                }}
+                className="flex w-full items-start gap-2.5 px-3.5 py-3 text-left active:bg-white/[0.03]"
+              >
+                <span className="mt-0.5 shrink-0 text-slate-500">{isOpen ? <ChevronDown size={16} /> : <ChevronRight size={16} />}</span>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="truncate text-sm font-medium text-slate-100">{e.name}</div>
+                      <div className="mt-0.5 truncate text-[10px] text-slate-500">{e.id === 'builtin' ? 'default' : `${e.date} · ${e.id}`}</div>
+                    </div>
+                    <div className="flex shrink-0 flex-col items-end gap-1">{strategyStatusBadge(e, payload.activeId)}</div>
+                  </div>
+                  {e.description ? <div className="mt-1.5 line-clamp-2 text-[11px] leading-relaxed text-slate-400">{e.description}</div> : null}
+                  {m ? (
+                    <div className="mt-2 grid grid-cols-3 gap-1.5 text-[10px] tabular-nums">
+                      <div>
+                        <span className="block text-[9px] uppercase tracking-wide text-slate-600">hits</span>
+                        <span className="text-slate-200">{m.hits}/{m.days}</span>
+                      </div>
+                      <div>
+                        <span className="block text-[9px] uppercase tracking-wide text-slate-600">return</span>
+                        <span className={m.totalReturnPct >= 0 ? 'text-emerald-300' : 'text-rose-300'}>{pctOrDash(m.totalReturnPct, 1)}</span>
+                      </div>
+                      <div>
+                        <span className="block text-[9px] uppercase tracking-wide text-slate-600">max DD</span>
+                        <span className="text-slate-200">{m.maxDrawdownPct.toFixed(1)}%</span>
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+              </button>
+              {isOpen ? (
+                <div className="border-t border-white/[0.05] px-3.5 pb-3.5 pt-3">
+                  {detailLoading ? (
+                    <div className="flex items-center gap-2 text-[11px] text-slate-500"><LoaderCircle size={13} className="animate-spin text-emerald-400" /> Loading benchmark…</div>
+                  ) : null}
+                  {detailErr ? <div className="rounded-lg border border-rose-400/25 bg-rose-500/10 px-3 py-2 text-[11px] text-rose-300">{detailErr}</div> : null}
+                  {detail && detail.entry.id === e.id ? <StrategyDetailPanel detail={detail} /> : null}
+                </div>
+              ) : null}
+            </Card>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Chat
+// ---------------------------------------------------------------------------
+
+const CHAT_SUGGESTIONS = ['Set the daily goal to 4%', 'Tighten the trailing stop to 5%', 'Lower max positions to 1']
+
+function ChatView({
+  payload,
+  sending,
+  applying,
+  onSend,
+  onApply
+}: {
+  payload: CompanionChatPayload | null
+  sending: boolean
+  applying: number | null
+  onSend: (text: string) => Promise<void>
+  onApply: (id: number) => Promise<void>
+}) {
+  const [text, setText] = useState('')
+  const bottomRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
+  }, [payload?.messages.length, sending])
+
+  async function submit(override?: string) {
+    const content = (override ?? text).trim()
+    if (!content || sending) return
+    setText('')
+    await onSend(content)
+  }
+
+  if (!payload) {
+    return (
+      <div className="flex items-center justify-center gap-2 py-20 text-sm text-slate-400">
+        <LoaderCircle size={16} className="animate-spin text-emerald-400" /> Loading chat…
+      </div>
+    )
+  }
+
+  const messages: ChatMessage[] = payload.messages
+
+  return (
+    <div className="flex h-[calc(100dvh-182px)] min-h-[380px] flex-col gap-3">
+      <Card className="flex min-h-0 flex-1 flex-col overflow-hidden">
+        <div className="flex items-center justify-between border-b border-white/[0.06] px-3.5 py-2.5">
+          <div className="flex items-center gap-2 text-sm font-medium text-slate-200">
+            <Sparkles size={14} className="text-violet-400" /> Steer the bot
+          </div>
+          <span className="max-w-[55%] truncate text-[10px] text-slate-500">{payload.llmEnabled ? payload.model || 'LLM' : 'LLM disabled'}</span>
+        </div>
+
+        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3.5">
+          {messages.length === 0 ? (
+            <div className="flex h-full flex-col items-center justify-center gap-2.5 text-center">
+              <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-violet-500/15 text-violet-300"><Bot size={21} /></div>
+              <div className="text-sm font-medium text-slate-300">Ask the bot to adjust how it trades</div>
+              <div className="max-w-xs text-[11px] leading-relaxed text-slate-500">
+                Requests become validated settings changes you can apply. Trading mode, kill switch and approvals stay under your direct control.
+              </div>
+              <div className="mt-1 flex flex-wrap justify-center gap-1.5">
+                {CHAT_SUGGESTIONS.map((s) => (
+                  <button
+                    key={s}
+                    onClick={() => void submit(s)}
+                    className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1.5 text-[10px] text-slate-300 active:bg-violet-500/10"
+                  >
+                    {s}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : (
+            messages.map((m, i) => {
+              const mine = m.role === 'user'
+              return (
+                <div key={m.id ?? i} className={'flex gap-2 ' + (mine ? 'justify-end' : 'justify-start')}>
+                  {!mine ? (
+                    <div className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-violet-500/15 text-violet-300"><Bot size={13} /></div>
+                  ) : null}
+                  <div className="max-w-[82%] space-y-1.5">
+                    <div
+                      className={
+                        'whitespace-pre-wrap break-words rounded-2xl px-3 py-2 text-[12.5px] leading-relaxed ' +
+                        (mine ? 'rounded-br-md bg-sky-500/20 text-sky-50' : 'rounded-bl-md border border-white/[0.07] bg-white/[0.04] text-slate-200')
+                      }
+                    >
+                      {m.content}
+                    </div>
+                    {m.proposedPatch ? (
+                      <div className="rounded-xl border border-violet-400/25 bg-violet-500/[0.07] p-2.5 text-[11px]">
+                        <div className="mb-1.5 flex items-center justify-between gap-2">
+                          <span className="flex items-center gap-1.5 font-medium text-violet-200">
+                            Proposed change
+                            {m.applied ? <Badge tone="green">applied</Badge> : <Badge tone="violet">needs OK</Badge>}
+                          </span>
+                          {!m.applied && m.id != null ? (
+                            <button
+                              onClick={() => void onApply(m.id!)}
+                              disabled={applying !== null}
+                              className="tap inline-flex items-center gap-1 rounded-lg border border-sky-400/40 bg-sky-500/90 px-2 py-1 text-[10px] font-semibold text-white disabled:opacity-50"
+                            >
+                              {applying === m.id ? <LoaderCircle size={11} className="animate-spin" /> : <Check size={11} />}
+                              {applying === m.id ? 'Applying…' : 'Apply'}
+                            </button>
+                          ) : null}
+                        </div>
+                        <pre className="max-h-44 overflow-auto rounded-lg bg-black/40 p-2 text-[10px] leading-relaxed text-slate-300">{JSON.stringify(m.proposedPatch, null, 2)}</pre>
+                      </div>
+                    ) : null}
+                    <div className={'text-[9px] text-slate-500 ' + (mine ? 'text-right' : '')}>{timeAgo(m.ts)}</div>
+                  </div>
+                  {mine ? (
+                    <div className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-sky-500/20 text-sky-300"><User size={13} /></div>
+                  ) : null}
+                </div>
+              )
+            })
+          )}
+          {sending ? (
+            <div className="flex items-center gap-2 text-[11px] text-slate-500">
+              <div className="flex h-6 w-6 items-center justify-center rounded-lg bg-violet-500/15 text-violet-300"><Bot size={13} /></div>
+              <span className="pulse-soft">Thinking via opencode…</span>
+            </div>
+          ) : null}
+          <div ref={bottomRef} />
+        </div>
+
+        <div className="border-t border-white/[0.06] p-2.5">
+          <div className="flex items-end gap-2">
+            <textarea
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey && !/Mobi|Android/i.test(navigator.userAgent)) {
+                  e.preventDefault()
+                  void submit()
+                }
+              }}
+              rows={2}
+              placeholder="Tell the bot what to change…"
+              className="min-h-[44px] flex-1 resize-none rounded-xl border border-white/10 bg-black/30 px-3 py-2.5 text-[13px] text-slate-100 outline-none placeholder:text-slate-600 focus:border-violet-400/40"
+            />
+            <button
+              onClick={() => void submit()}
+              disabled={sending || !text.trim()}
+              aria-label="Send message"
+              className="tap flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-sky-400/40 bg-sky-500/90 text-white disabled:opacity-40"
+            >
+              {sending ? <LoaderCircle size={16} className="animate-spin" /> : <Send size={16} />}
+            </button>
+          </div>
+        </div>
+      </Card>
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------------------
 // Paired app shell
 // ---------------------------------------------------------------------------
 
@@ -784,6 +1407,11 @@ function PairedApp({ session, initialTab, onDisconnected }: { session: Companion
   const [overview, setOverview] = useState<CompanionOverview | null>(null)
   const [approvals, setApprovals] = useState<CompanionApprovalsPayload | null>(null)
   const [alerts, setAlerts] = useState<CompanionAlertsPayload | null>(null)
+  const [learnings, setLearnings] = useState<CompanionLearningsPayload | null>(null)
+  const [strategies, setStrategies] = useState<CompanionStrategyListPayload | null>(null)
+  const [chat, setChat] = useState<CompanionChatPayload | null>(null)
+  const [chatSending, setChatSending] = useState(false)
+  const [chatApplying, setChatApplying] = useState<number | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [lastUpdated, setLastUpdated] = useState<number | null>(null)
   const [refreshing, setRefreshing] = useState(false)
@@ -802,6 +1430,12 @@ function PairedApp({ session, initialTab, onDisconnected }: { session: Companion
       setAlerts(al)
       setLoadError(null)
       setLastUpdated(Date.now())
+      // Secondary content: failures here must not blank the main dashboard.
+      void Promise.allSettled([
+        api.learnings().then(setLearnings),
+        api.strategies().then(setStrategies),
+        api.chat().then(setChat)
+      ])
     } catch (e: any) {
       if (e instanceof ApiError && e.status === 401) {
         inFlight.current = false
@@ -917,6 +1551,45 @@ function PairedApp({ session, initialTab, onDisconnected }: { session: Companion
     [refresh]
   )
 
+  const sendChat = useCallback(
+    async (text: string) => {
+      if (chatSending) return
+      setChatSending(true)
+      try {
+        const res = await api.sendChat(text)
+        setChat(res)
+        setToast({ tone: 'ok', text: 'Message sent' })
+        void refresh()
+      } catch (e: any) {
+        setToast({ tone: 'err', text: e?.message || 'Could not send message' })
+        if (e instanceof ApiError && e.status === 401) onDisconnected()
+      } finally {
+        setChatSending(false)
+      }
+    },
+    [chatSending, refresh, onDisconnected]
+  )
+
+  const applyChat = useCallback(
+    async (id: number) => {
+      if (chatApplying !== null) return
+      if (!window.confirm('Apply this proposed settings change?\n\nThe bot will use the updated settings on its next cycle.')) return
+      setChatApplying(id)
+      try {
+        const res = await api.applyChat(id)
+        setChat(res)
+        setToast({ tone: 'ok', text: 'Settings change applied' })
+        void refresh()
+      } catch (e: any) {
+        setToast({ tone: 'err', text: e?.message || 'Could not apply change' })
+        if (e instanceof ApiError && e.status === 401) onDisconnected()
+      } finally {
+        setChatApplying(null)
+      }
+    },
+    [chatApplying, refresh, onDisconnected]
+  )
+
   async function unpair() {
     if (!window.confirm('Unpair this phone?\n\nYou will need a new pairing code from the desktop app to reconnect.')) return
     try {
@@ -935,7 +1608,10 @@ function PairedApp({ session, initialTab, onDisconnected }: { session: Companion
   const tabs: { key: Tab; label: string; icon: React.ReactNode; badge?: number }[] = [
     { key: 'overview', label: 'Overview', icon: <House size={19} /> },
     { key: 'approvals', label: 'Approvals', icon: <ShieldCheck size={19} />, badge: pendingCount },
-    { key: 'alerts', label: 'Alerts', icon: <Bell size={19} />, badge: unreadCount }
+    { key: 'alerts', label: 'Alerts', icon: <Bell size={19} />, badge: unreadCount },
+    { key: 'learnings', label: 'Lessons', icon: <Lightbulb size={19} /> },
+    { key: 'strategies', label: 'Lab', icon: <FlaskConical size={19} /> },
+    { key: 'chat', label: 'Chat', icon: <MessageSquare size={19} /> }
   ]
 
   return (
@@ -991,6 +1667,11 @@ function PairedApp({ session, initialTab, onDisconnected }: { session: Companion
             ) : null}
             {tab === 'approvals' ? <ApprovalsView payload={approvals} onDecide={decide} /> : null}
             {tab === 'alerts' ? <AlertsView payload={alerts} onMarkRead={(id) => void markRead(id)} onOpenApprovals={() => selectTab('approvals')} /> : null}
+            {tab === 'learnings' ? <LearningsView payload={learnings} /> : null}
+            {tab === 'strategies' ? <StrategiesView payload={strategies} /> : null}
+            {tab === 'chat' ? (
+              <ChatView payload={chat} sending={chatSending} applying={chatApplying} onSend={sendChat} onApply={applyChat} />
+            ) : null}
           </>
         )}
       </main>
@@ -1045,7 +1726,7 @@ type SessionState =
 
 function initialTabFromUrl(): Tab {
   const t = new URLSearchParams(window.location.search).get('tab')
-  return t === 'approvals' || t === 'alerts' ? t : 'overview'
+  return t === 'approvals' || t === 'alerts' || t === 'learnings' || t === 'strategies' || t === 'chat' ? t : 'overview'
 }
 
 export default function App() {

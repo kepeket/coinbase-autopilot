@@ -1,5 +1,26 @@
 [
   {
+    "date": "2027-01-01",
+    "generatedAt": "2027-01-02T00:11:44.789Z",
+    "configHash": "6618202a9e45",
+    "recommendedConfigId": "2027-01-02T00-11-44-781Z-recommended-6e02fb188cf7",
+    "changes": [
+      "policy.caps.minRiskReward: 1.3 → 1.8",
+      "policy.caps.cooldownMinutes: 60 → 240",
+      "policy.caps.dailyLossPct: 5 → 7"
+    ],
+    "baseline": {
+      "hits": 1,
+      "days": 15,
+      "totalReturnPct": -62.296697526657475
+    },
+    "recommended": {
+      "hits": 2,
+      "days": 15,
+      "totalReturnPct": -50.610981378547514
+    }
+  },
+  {
     "date": "2026-12-31",
     "generatedAt": "2027-01-01T01:01:49.027Z",
     "configHash": "568665d2d627",

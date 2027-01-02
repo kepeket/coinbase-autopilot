@@ -130,6 +130,78 @@ async function setup(opts: { tailscale?: 'running' | 'off' } = {}) {
   const db = new Db(join(dir, 'test.db'))
   let state = makeState()
   const decideCalls: { id: string; decision: string; note?: string }[] = []
+  const chatCalls: string[] = []
+  const appliedChatIds: number[] = []
+
+  const learningsDir = join(dir, 'learnings')
+  mkdirSync(learningsDir, { recursive: true })
+  writeFileSync(
+    join(learningsDir, '2027-01-01.json'),
+    JSON.stringify({
+      date: '2027-01-01',
+      key: 'test-lesson',
+      title: 'Test lesson from the logs',
+      summary: 'A concise summary of the lesson.',
+      body: 'This is a sufficiently long lesson body for parsing to accept it from disk.',
+      tags: ['test'],
+      createdAt: '2027-01-02T00:05:00.000Z',
+      source: 'llm'
+    })
+  )
+
+  const strategiesDir = join(dir, 'strategies')
+  mkdirSync(join(strategiesDir, 'code'), { recursive: true })
+  mkdirSync(join(strategiesDir, 'bench'), { recursive: true })
+  writeFileSync(
+    join(strategiesDir, 'registry.json'),
+    JSON.stringify({
+      activeId: 'cand-1',
+      updatedAt: '2027-01-02T00:00:00.000Z',
+      entries: [
+        {
+          id: 'builtin',
+          name: 'Built-in strategy',
+          description: 'Built-in',
+          date: '',
+          createdAt: '',
+          parentId: '',
+          codeFile: '',
+          benchFile: 'bench/builtin.json',
+          status: 'builtin',
+          eligibility: { eligible: false, reasons: ['Built-in strategy is the default fallback'] }
+        },
+        {
+          id: 'cand-1',
+          name: 'Momentum candidate',
+          description: 'Test candidate strategy',
+          date: '2027-01-02',
+          createdAt: '2027-01-02T00:00:00.000Z',
+          parentId: 'builtin',
+          codeFile: 'code/cand-1.js',
+          benchFile: 'bench/cand-1.json',
+          status: 'candidate',
+          eligibility: { eligible: true, reasons: [] },
+          metrics: {
+            days: 5,
+            hits: 3,
+            hitRate: 0.6,
+            totalReturnPct: 12.5,
+            avgDayPct: 2.5,
+            medianDayPct: 2.1,
+            worstDayPct: -1.2,
+            bestDayPct: 5.5,
+            maxDrawdownPct: 4.2,
+            totalTrades: 10,
+            totalFees: 1.5,
+            objective: 100
+          }
+        }
+      ]
+    })
+  )
+  writeFileSync(join(strategiesDir, 'code', 'cand-1.js'), 'module.exports = { meta: { name: "cand-1" }, decide(i, l, b) { return b } }')
+  writeFileSync(join(strategiesDir, 'bench', 'cand-1.json'), JSON.stringify({ meta: { id: 'cand-1' }, days: [], metrics: {}, holdout: null, equityCurve: [], baseline: { days: [], metrics: {}, holdout: null, equityCurve: [] }, eligibility: { eligible: true, reasons: [] } }))
+
   const manager = new CompanionManager({
     db,
     getState: () => state,
@@ -144,6 +216,23 @@ async function setup(opts: { tailscale?: 'running' | 'off' } = {}) {
       }
       state = { ...state, approvals: state.approvals.map((x) => (x.id === id ? { ...x, status: 'denied' as const } : x)) }
       return { ok: true, message: 'denied' }
+    },
+    learningsDir,
+    strategiesDir,
+    sendChat: async (text) => {
+      chatCalls.push(text)
+      const now = new Date().toISOString()
+      const userMsg = { id: 100 + chatCalls.length * 2, ts: now, role: 'user' as const, content: text }
+      const assistant = { id: 101 + chatCalls.length * 2, ts: now, role: 'assistant' as const, content: `reply: ${text}` }
+      state = { ...state, chat: [...state.chat, userMsg, assistant] }
+      return assistant
+    },
+    applyChatPatch: (messageId) => {
+      appliedChatIds.push(messageId)
+      const has = state.chat.some((m) => m.id === messageId && m.proposedPatch)
+      if (!has) return false
+      state = { ...state, chat: state.chat.map((m) => (m.id === messageId ? { ...m, applied: true } : m)) }
+      return true
     },
     mobileDir: makeMobileDir(),
     port: 0,
@@ -181,6 +270,8 @@ async function setup(opts: { tailscale?: 'running' | 'off' } = {}) {
     base,
     pair,
     decideCalls,
+    chatCalls,
+    appliedChatIds,
     getState: () => state,
     setState: (s: DashboardState) => {
       state = s
@@ -583,5 +674,109 @@ describe('push service keys', () => {
     expect(stored.privateKeyCipher.length).toBeGreaterThan(20)
     expect(push.getPublicKey()).toBe(k1)
     db.close()
+  })
+})
+
+describe('companion learnings, strategies and chat API', () => {
+  it('requires auth for the new read endpoints and returns lessons, strategies and chat', async () => {
+    const t = await setup()
+    try {
+      for (const path of ['/api/learnings', '/api/strategies', '/api/strategies/cand-1', '/api/chat']) {
+        expect((await fetch(`${t.base}${path}`)).status).toBe(401)
+      }
+      const { cookie } = await t.pair()
+
+      const learnings: any = await (await fetch(`${t.base}/api/learnings`, { headers: { Cookie: cookie } })).json()
+      expect(learnings.lessons).toHaveLength(1)
+      expect(learnings.lessons[0]).toMatchObject({ date: '2027-01-01', key: 'test-lesson', title: 'Test lesson from the logs' })
+      expect(learnings).not.toHaveProperty('dir')
+
+      const strategies: any = await (await fetch(`${t.base}/api/strategies`, { headers: { Cookie: cookie } })).json()
+      expect(strategies.activeId).toBe('cand-1')
+      expect(strategies.entries.map((e: any) => e.id)).toContain('cand-1')
+      expect(strategies).not.toHaveProperty('dir')
+
+      const detail: any = await (await fetch(`${t.base}/api/strategies/cand-1`, { headers: { Cookie: cookie } })).json()
+      expect(detail.entry.name).toBe('Momentum candidate')
+      expect(detail.bench).toBeTruthy()
+      expect(detail.code).toContain('decide')
+
+      expect((await fetch(`${t.base}/api/strategies/missing`, { headers: { Cookie: cookie } })).status).toBe(404)
+
+      const chat: any = await (await fetch(`${t.base}/api/chat`, { headers: { Cookie: cookie } })).json()
+      expect(chat.messages.some((m: any) => m.content === 'SECRET_CHAT_SHOULD_NOT_LEAVE_DESKTOP')).toBe(true)
+      expect(chat.llmEnabled).toBe(true)
+      expect(typeof chat.model).toBe('string')
+    } finally {
+      await t.manager.dispose()
+      t.db.close()
+    }
+  })
+
+  it('sends chat messages and applies proposed patches only with CSRF', async () => {
+    const t = await setup()
+    try {
+      const { cookie, csrf } = await t.pair()
+      const base = t.getState()
+      t.setState({
+        ...base,
+        chat: [
+          ...base.chat,
+          {
+            id: 77,
+            ts: new Date().toISOString(),
+            role: 'assistant',
+            content: 'Lower the goal?',
+            proposedPatch: { goalValue: 4 }
+          }
+        ]
+      })
+
+      // Missing CSRF is refused on mutations.
+      const noCsrf = await fetch(`${t.base}/api/chat/send`, {
+        method: 'POST',
+        headers: { Cookie: cookie, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: 'hello' })
+      })
+      expect(noCsrf.status).toBe(403)
+      expect(t.chatCalls).toEqual([])
+
+      const sent = await fetch(`${t.base}/api/chat/send`, {
+        method: 'POST',
+        headers: { Cookie: cookie, 'Content-Type': 'application/json', 'X-Companion-CSRF': csrf },
+        body: JSON.stringify({ text: 'Set goal to 4%' })
+      })
+      expect(sent.status).toBe(200)
+      const sentBody: any = await sent.json()
+      expect(t.chatCalls).toEqual(['Set goal to 4%'])
+      expect(sentBody.messages.some((m: any) => m.content === 'reply: Set goal to 4%')).toBe(true)
+
+      const empty = await fetch(`${t.base}/api/chat/send`, {
+        method: 'POST',
+        headers: { Cookie: cookie, 'Content-Type': 'application/json', 'X-Companion-CSRF': csrf },
+        body: JSON.stringify({ text: '   ' })
+      })
+      expect(empty.status).toBe(400)
+
+      const badApply = await fetch(`${t.base}/api/chat/apply`, {
+        method: 'POST',
+        headers: { Cookie: cookie, 'Content-Type': 'application/json', 'X-Companion-CSRF': csrf },
+        body: JSON.stringify({ id: 999 })
+      })
+      expect(badApply.status).toBe(400)
+
+      const applied = await fetch(`${t.base}/api/chat/apply`, {
+        method: 'POST',
+        headers: { Cookie: cookie, 'Content-Type': 'application/json', 'X-Companion-CSRF': csrf },
+        body: JSON.stringify({ id: 77 })
+      })
+      expect(applied.status).toBe(200)
+      const appliedBody: any = await applied.json()
+      expect(t.appliedChatIds).toContain(77)
+      expect(appliedBody.messages.find((m: any) => m.id === 77).applied).toBe(true)
+    } finally {
+      await t.manager.dispose()
+      t.db.close()
+    }
   })
 })

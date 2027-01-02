@@ -2,10 +2,14 @@ import type {
   CompanionAlertsPayload,
   CompanionApprovalsPayload,
   CompanionApprovalDecisionResult,
+  CompanionChatPayload,
+  CompanionLearningsPayload,
   CompanionOverview,
   CompanionPushSubscribeResult,
   CompanionPushSubscriptionInput,
-  CompanionSessionInfo
+  CompanionSessionInfo,
+  CompanionStrategyDetailPayload,
+  CompanionStrategyListPayload
 } from '@shared/companion'
 
 export class ApiError extends Error {
@@ -83,5 +87,11 @@ export const api = {
   markAlertsRead: (lastId: number) => request<{ ok: boolean; lastReadAlertId: number }>('/api/alerts/read', { method: 'POST', body: { lastId } }),
   pushSubscribe: (subscription: CompanionPushSubscriptionInput) =>
     request<CompanionPushSubscribeResult>('/api/push/subscribe', { method: 'POST', body: subscription }),
-  pushUnsubscribe: (endpoint: string) => request<{ ok: boolean }>('/api/push/unsubscribe', { method: 'POST', body: { endpoint } })
+  pushUnsubscribe: (endpoint: string) => request<{ ok: boolean }>('/api/push/unsubscribe', { method: 'POST', body: { endpoint } }),
+  learnings: () => request<CompanionLearningsPayload>('/api/learnings'),
+  strategies: () => request<CompanionStrategyListPayload>('/api/strategies'),
+  strategyDetail: (id: string) => request<CompanionStrategyDetailPayload>(`/api/strategies/${encodeURIComponent(id)}`),
+  chat: () => request<CompanionChatPayload>('/api/chat'),
+  sendChat: (text: string) => request<CompanionChatPayload>('/api/chat/send', { method: 'POST', body: { text } }),
+  applyChat: (id: number) => request<CompanionChatPayload>('/api/chat/apply', { method: 'POST', body: { id } })
 }

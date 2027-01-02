@@ -1,5 +1,22 @@
 [
   {
+    "id": "2027-01-02T00-11-44-781Z-recommended-6e02fb188cf7",
+    "createdAt": "2027-01-02T00:11:44.781Z",
+    "label": "recommended",
+    "hash": "6e02fb188cf7",
+    "date": "2027-01-01",
+    "parentHash": "6618202a9e45",
+    "note": "recommended by daily review 2027-01-01 (3 change(s))"
+  },
+  {
+    "id": "2027-01-02T00-11-44-780Z-current-6618202a9e45",
+    "createdAt": "2027-01-02T00:11:44.780Z",
+    "label": "current",
+    "hash": "6618202a9e45",
+    "date": "2027-01-01",
+    "note": "settings in use when this daily review ran"
+  },
+  {
     "id": "2027-01-01T01-01-49-020Z-recommended-33e6080a2cae",
     "createdAt": "2027-01-01T01:01:49.020Z",
     "label": "recommended",

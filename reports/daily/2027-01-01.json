@@ -1,0 +1,2859 @@
+{
+  "date": "2027-01-01",
+  "generatedAt": "2027-01-02T00:11:44.787Z",
+  "cutoffSec": 1798848000,
+  "configHash": "6618202a9e45",
+  "baselineConfigId": "2027-01-02T00-11-44-780Z-current-6618202a9e45",
+  "recommendedConfigId": "2027-01-02T00-11-44-781Z-recommended-6e02fb188cf7",
+  "changes": [
+    {
+      "path": "policy.caps.minRiskReward",
+      "from": 1.3,
+      "to": 1.8
+    },
+    {
+      "path": "policy.caps.cooldownMinutes",
+      "from": 60,
+      "to": 240
+    },
+    {
+      "path": "policy.caps.dailyLossPct",
+      "from": 5,
+      "to": 7
+    }
+  ],
+  "evalCount": 469,
+  "history": [
+    {
+      "pass": 1,
+      "accepted": true,
+      "candidate": "policy.caps.minRiskReward=1.8",
+      "objective": 687.6046444740726,
+      "changes": [
+        "policy.caps.minRiskReward: 1.3 → 1.8"
+      ]
+    },
+    {
+      "pass": 2,
+      "accepted": true,
+      "candidate": "policy.caps.dailyLossPct=10",
+      "objective": 830.7904060267338,
+      "changes": [
+        "policy.caps.dailyLossPct: 5 → 10"
+      ]
+    },
+    {
+      "pass": 3,
+      "accepted": true,
+      "candidate": "policy.caps.cooldownMinutes=240",
+      "objective": 841.4672355602519,
+      "changes": [
+        "policy.caps.cooldownMinutes: 60 → 240"
+      ]
+    },
+    {
+      "pass": 4,
+      "accepted": true,
+      "candidate": "policy.caps.dailyLossPct=7",
+      "objective": 846.6160293382495,
+      "changes": [
+        "policy.caps.dailyLossPct: 10 → 7"
+      ]
+    }
+  ],
+  "baselineSummary": {
+    "name": "baseline",
+    "hash": "6618202a9e45",
+    "days": 15,
+    "hits": 1,
+    "hitRate": 0.06666666666666667,
+    "overDays": 0,
+    "hitDays": 1,
+    "missedDays": 14,
+    "totalReturnPct": -62.296697526657475,
+    "avgDayPct": -6.129917357251579,
+    "medianDayPct": -5.1402526546863925,
+    "worstDayPct": -16.17441992412897,
+    "bestDayPct": 6.904547129251013,
+    "maxDrawdownPct": 62.307143878717895,
+    "totalTrades": 1527,
+    "totalFees": 100.05773335414904,
+    "objective": 107.47706441343769,
+    "perDay": [
+      {
+        "date": "2026-12-18",
+        "pnlPct": -2.3722542562886986,
+        "status": "missed",
+        "hit": false,
+        "trades": 91,
+        "fees": 5.19209382278108,
+        "partial": false
+      },
+      {
+        "date": "2026-12-19",
+        "pnlPct": -5.06701697200721,
+        "status": "missed",
+        "hit": false,
+        "trades": 85,
+        "fees": 5.179835531320376,
+        "partial": false
+      },
+      {
+        "date": "2026-12-20",
+        "pnlPct": -9.508342892173559,
+        "status": "missed",
+        "hit": false,
+        "trades": 119,
+        "fees": 6.824478636163219,
+        "partial": false
+      },
+      {
+        "date": "2026-12-21",
+        "pnlPct": -15.732705769223115,
+        "status": "missed",
+        "hit": false,
+        "trades": 98,
+        "fees": 7.779302372582629,
+        "partial": false
+      },
+      {
+        "date": "2026-12-22",
+        "pnlPct": -5.1402526546863925,
+        "status": "missed",
+        "hit": false,
+        "trades": 83,
+        "fees": 7.897879141312848,
+        "partial": false
+      },
+      {
+        "date": "2026-12-23",
+        "pnlPct": -6.178537228160394,
+        "status": "missed",
+        "hit": false,
+        "trades": 111,
+        "fees": 6.79510961664713,
+        "partial": false
+      },
+      {
+        "date": "2026-12-24",
+        "pnlPct": -1.0286580511303782,
+        "status": "missed",
+        "hit": false,
+        "trades": 92,
+        "fees": 5.318815326005099,
+        "partial": false
+      },
+      {
+        "date": "2026-12-25",
+        "pnlPct": -3.9019694334154025,
+        "status": "missed",
+        "hit": false,
+        "trades": 71,
+        "fees": 4.123095804936616,
+        "partial": false
+      },
+      {
+        "date": "2026-12-26",
+        "pnlPct": -4.3699550048840194,
+        "status": "missed",
+        "hit": false,
+        "trades": 74,
+        "fees": 4.381871136498026,
+        "partial": false
+      },
+      {
+        "date": "2026-12-27",
+        "pnlPct": -5.518707705203369,
+        "status": "missed",
+        "hit": false,
+        "trades": 73,
+        "fees": 4.629593871026774,
+        "partial": false
+      },
+      {
+        "date": "2026-12-28",
+        "pnlPct": 6.904547129251013,
+        "status": "hit",
+        "hit": true,
+        "trades": 83,
+        "fees": 6.694842443097998,
+        "partial": false
+      },
+      {
+        "date": "2026-12-29",
+        "pnlPct": -12.436723671424403,
+        "status": "missed",
+        "hit": false,
+        "trades": 158,
+        "fees": 9.651195535639202,
+        "partial": false
+      },
+      {
+        "date": "2026-12-30",
+        "pnlPct": -4.858645591128379,
+        "status": "missed",
+        "hit": false,
+        "trades": 147,
+        "fees": 9.731304324679112,
+        "partial": false
+      },
+      {
+        "date": "2026-12-31",
+        "pnlPct": -16.17441992412897,
+        "status": "missed",
+        "hit": false,
+        "trades": 152,
+        "fees": 9.98105001745007,
+        "partial": false
+      },
+      {
+        "date": "2027-01-01",
+        "pnlPct": -6.565118334170407,
+        "status": "missed",
+        "hit": false,
+        "trades": 90,
+        "fees": 5.877265774008841,
+        "partial": false
+      }
+    ]
+  },
+  "bestSummary": {
+    "name": "best",
+    "hash": "6e02fb188cf7",
+    "days": 15,
+    "hits": 2,
+    "hitRate": 0.13333333333333333,
+    "overDays": 0,
+    "hitDays": 2,
+    "missedDays": 13,
+    "totalReturnPct": -50.610981378547514,
+    "avgDayPct": -4.478874579478413,
+    "medianDayPct": -6.419192357255582,
+    "worstDayPct": -8.954395893172475,
+    "bestDayPct": 6.576161894671059,
+    "maxDrawdownPct": 50.610981378547514,
+    "totalTrades": 1047,
+    "totalFees": 78.01461540140323,
+    "objective": 1803.55607448581,
+    "perDay": [
+      {
+        "date": "2026-12-18",
+        "pnlPct": -6.830598849459236,
+        "status": "missed",
+        "hit": false,
+        "trades": 87,
+        "fees": 5.4736892549585265,
+        "partial": false
+      },
+      {
+        "date": "2026-12-19",
+        "pnlPct": -0.9175689821418445,
+        "status": "missed",
+        "hit": false,
+        "trades": 77,
+        "fees": 5.7397316727037495,
+        "partial": false
+      },
+      {
+        "date": "2026-12-20",
+        "pnlPct": -7.439549844601714,
+        "status": "missed",
+        "hit": false,
+        "trades": 94,
+        "fees": 6.767821439303499,
+        "partial": false
+      },
+      {
+        "date": "2026-12-21",
+        "pnlPct": -8.507092570461978,
+        "status": "missed",
+        "hit": false,
+        "trades": 51,
+        "fees": 4.392448349223999,
+        "partial": false
+      },
+      {
+        "date": "2026-12-22",
+        "pnlPct": 6.171758142416493,
+        "status": "hit",
+        "hit": true,
+        "trades": 15,
+        "fees": 1.685640428567,
+        "partial": false
+      },
+      {
+        "date": "2026-12-23",
+        "pnlPct": -7.466783672806571,
+        "status": "missed",
+        "hit": false,
+        "trades": 128,
+        "fees": 9.647609021413253,
+        "partial": false
+      },
+      {
+        "date": "2026-12-24",
+        "pnlPct": -1.3627486174219712,
+        "status": "missed",
+        "hit": false,
+        "trades": 68,
+        "fees": 4.154903247844001,
+        "partial": false
+      },
+      {
+        "date": "2026-12-25",
+        "pnlPct": -5.938056952436838,
+        "status": "missed",
+        "hit": false,
+        "trades": 78,
+        "fees": 5.1158475357197295,
+        "partial": false
+      },
+      {
+        "date": "2026-12-26",
+        "pnlPct": -8.954395893172475,
+        "status": "missed",
+        "hit": false,
+        "trades": 83,
+        "fees": 5.695449783549022,
+        "partial": false
+      },
+      {
+        "date": "2026-12-27",
+        "pnlPct": -6.1266171985467395,
+        "status": "missed",
+        "hit": false,
+        "trades": 54,
+        "fees": 4.2560083042935,
+        "partial": false
+      },
+      {
+        "date": "2026-12-28",
+        "pnlPct": 6.576161894671059,
+        "status": "hit",
+        "hit": true,
+        "trades": 38,
+        "fees": 3.122925190558,
+        "partial": false
+      },
+      {
+        "date": "2026-12-29",
+        "pnlPct": -4.9273519275585755,
+        "status": "missed",
+        "hit": false,
+        "trades": 67,
+        "fees": 5.12163779071725,
+        "partial": false
+      },
+      {
+        "date": "2026-12-30",
+        "pnlPct": -6.419192357255582,
+        "status": "missed",
+        "hit": false,
+        "trades": 102,
+        "fees": 7.982489407211252,
+        "partial": false
+      },
+      {
+        "date": "2026-12-31",
+        "pnlPct": -7.929420746736753,
+        "status": "missed",
+        "hit": false,
+        "trades": 50,
+        "fees": 4.167597919573499,
+        "partial": false
+      },
+      {
+        "date": "2027-01-01",
+        "pnlPct": -7.11166111666347,
+        "status": "missed",
+        "hit": false,
+        "trades": 55,
+        "fees": 4.69081605576695,
+        "partial": false
+      }
+    ]
+  },
+  "baselineDays": [
+    {
+      "date": "2026-12-18",
+      "partial": false,
+      "pnlPct": -2.3722542562886986,
+      "pnlNet": -4.744508512577397,
+      "status": "missed",
+      "trades": 91,
+      "fees": 5.19209382278108,
+      "peakPct": 0.35567172981232886,
+      "troughPct": -6.220221407722335
+    },
+    {
+      "date": "2026-12-19",
+      "partial": false,
+      "pnlPct": -5.06701697200721,
+      "pnlNet": -10.13403394401442,
+      "status": "missed",
+      "trades": 85,
+      "fees": 5.179835531320376,
+      "peakPct": 0.935189719625015,
+      "troughPct": -5.553718090871641
+    },
+    {
+      "date": "2026-12-20",
+      "partial": false,
+      "pnlPct": -9.508342892173559,
+      "pnlNet": -19.016685784347118,
+      "status": "missed",
+      "trades": 119,
+      "fees": 6.824478636163219,
+      "peakPct": 0.07007736508910511,
+      "troughPct": -10.06370603205383
+    },
+    {
+      "date": "2026-12-21",
+      "partial": false,
+      "pnlPct": -15.732705769223115,
+      "pnlNet": -31.465411538446233,
+      "status": "missed",
+      "trades": 98,
+      "fees": 7.779302372582629,
+      "peakPct": 0.06392157835554713,
+      "troughPct": -15.732705769223115
+    },
+    {
+      "date": "2026-12-22",
+      "partial": false,
+      "pnlPct": -5.1402526546863925,
+      "pnlNet": -10.280505309372785,
+      "status": "missed",
+      "trades": 83,
+      "fees": 7.897879141312848,
+      "peakPct": 5.322236479092027,
+      "troughPct": -5.1402526546863925
+    },
+    {
+      "date": "2026-12-23",
+      "partial": false,
+      "pnlPct": -6.178537228160394,
+      "pnlNet": -12.357074456320788,
+      "status": "missed",
+      "trades": 111,
+      "fees": 6.79510961664713,
+      "peakPct": 0.09566553375000808,
+      "troughPct": -6.65839130216041
+    },
+    {
+      "date": "2026-12-24",
+      "partial": false,
+      "pnlPct": -1.0286580511303782,
+      "pnlNet": -2.0573161022607565,
+      "status": "missed",
+      "trades": 92,
+      "fees": 5.318815326005099,
+      "peakPct": 2.3123873441559795,
+      "troughPct": -3.517269567540979
+    },
+    {
+      "date": "2026-12-25",
+      "partial": false,
+      "pnlPct": -3.9019694334154025,
+      "pnlNet": -7.803938866830805,
+      "status": "missed",
+      "trades": 71,
+      "fees": 4.123095804936616,
+      "peakPct": 0.2569517833830446,
+      "troughPct": -6.037350489315415
+    },
+    {
+      "date": "2026-12-26",
+      "partial": false,
+      "pnlPct": -4.3699550048840194,
+      "pnlNet": -8.739910009768039,
+      "status": "missed",
+      "trades": 74,
+      "fees": 4.381871136498026,
+      "peakPct": 0.41009603562213215,
+      "troughPct": -6.1175880323784355
+    },
+    {
+      "date": "2026-12-27",
+      "partial": false,
+      "pnlPct": -5.518707705203369,
+      "pnlNet": -11.037415410406737,
+      "status": "missed",
+      "trades": 73,
+      "fees": 4.629593871026774,
+      "peakPct": 0.03286154289929755,
+      "troughPct": -5.571450510353358
+    },
+    {
+      "date": "2026-12-28",
+      "partial": false,
+      "pnlPct": 6.904547129251013,
+      "pnlNet": 13.809094258502029,
+      "status": "hit",
+      "trades": 83,
+      "fees": 6.694842443097998,
+      "peakPct": 7.4679891082920165,
+      "troughPct": -3.4184239267603824
+    },
+    {
+      "date": "2026-12-29",
+      "partial": false,
+      "pnlPct": -12.436723671424403,
+      "pnlNet": -24.873447342848806,
+      "status": "missed",
+      "trades": 158,
+      "fees": 9.651195535639202,
+      "peakPct": 0,
+      "troughPct": -12.795888813591406
+    },
+    {
+      "date": "2026-12-30",
+      "partial": false,
+      "pnlPct": -4.858645591128379,
+      "pnlNet": -9.717291182256758,
+      "status": "missed",
+      "trades": 147,
+      "fees": 9.731304324679112,
+      "peakPct": 1.4955338984026696,
+      "troughPct": -6.601363381178374
+    },
+    {
+      "date": "2026-12-31",
+      "partial": false,
+      "pnlPct": -16.17441992412897,
+      "pnlNet": -32.34883984825794,
+      "status": "missed",
+      "trades": 152,
+      "fees": 9.98105001745007,
+      "peakPct": 0.8543868058103784,
+      "troughPct": -16.24034313567897
+    },
+    {
+      "date": "2027-01-01",
+      "partial": false,
+      "pnlPct": -6.565118334170407,
+      "pnlNet": -13.130236668340814,
+      "status": "missed",
+      "trades": 90,
+      "fees": 5.877265774008841,
+      "peakPct": 3.553128469157741,
+      "troughPct": -6.5910060841704015
+    }
+  ],
+  "bestDays": [
+    {
+      "date": "2026-12-18",
+      "partial": false,
+      "pnlPct": -6.830598849459236,
+      "status": "missed",
+      "trades": 87
+    },
+    {
+      "date": "2026-12-19",
+      "partial": false,
+      "pnlPct": -0.9175689821418445,
+      "status": "missed",
+      "trades": 77
+    },
+    {
+      "date": "2026-12-20",
+      "partial": false,
+      "pnlPct": -7.439549844601714,
+      "status": "missed",
+      "trades": 94
+    },
+    {
+      "date": "2026-12-21",
+      "partial": false,
+      "pnlPct": -8.507092570461978,
+      "status": "missed",
+      "trades": 51
+    },
+    {
+      "date": "2026-12-22",
+      "partial": false,
+      "pnlPct": 6.171758142416493,
+      "status": "hit",
+      "trades": 15
+    },
+    {
+      "date": "2026-12-23",
+      "partial": false,
+      "pnlPct": -7.466783672806571,
+      "status": "missed",
+      "trades": 128
+    },
+    {
+      "date": "2026-12-24",
+      "partial": false,
+      "pnlPct": -1.3627486174219712,
+      "status": "missed",
+      "trades": 68
+    },
+    {
+      "date": "2026-12-25",
+      "partial": false,
+      "pnlPct": -5.938056952436838,
+      "status": "missed",
+      "trades": 78
+    },
+    {
+      "date": "2026-12-26",
+      "partial": false,
+      "pnlPct": -8.954395893172475,
+      "status": "missed",
+      "trades": 83
+    },
+    {
+      "date": "2026-12-27",
+      "partial": false,
+      "pnlPct": -6.1266171985467395,
+      "status": "missed",
+      "trades": 54
+    },
+    {
+      "date": "2026-12-28",
+      "partial": false,
+      "pnlPct": 6.576161894671059,
+      "status": "hit",
+      "trades": 38
+    },
+    {
+      "date": "2026-12-29",
+      "partial": false,
+      "pnlPct": -4.9273519275585755,
+      "status": "missed",
+      "trades": 67
+    },
+    {
+      "date": "2026-12-30",
+      "partial": false,
+      "pnlPct": -6.419192357255582,
+      "status": "missed",
+      "trades": 102
+    },
+    {
+      "date": "2026-12-31",
+      "partial": false,
+      "pnlPct": -7.929420746736753,
+      "status": "missed",
+      "trades": 50
+    },
+    {
+      "date": "2027-01-01",
+      "partial": false,
+      "pnlPct": -7.11166111666347,
+      "status": "missed",
+      "trades": 55
+    }
+  ],
+  "targetTrades": [
+    {
+      "time": 1798761960,
+      "product": "HYPE-USDC",
+      "side": "BUY",
+      "reason": "entry",
+      "price": 69.96,
+      "qty": 0.237,
+      "fee": 0.04145129999999999
+    },
+    {
+      "time": 1798762260,
+      "product": "STRK-USDC",
+      "side": "BUY",
+      "reason": "entry",
+      "price": 0.07787,
+      "qty": 213.5,
+      "fee": 0.0415631125
+    },
+    {
+      "time": 1798762560,
+      "product": "PUMP-USDC",
+      "side": "BUY",
+      "reason": "entry",
+      "price": 0.003677,
+      "qty": 4519,
+      "fee": 0.0415409075
+    },
+    {
+      "time": 1798762860,
+      "product": "ZEC-USDC",
+      "side": "BUY",
+      "reason": "entry",
+      "price": 1013.58,
+      "qty": 0.01640906,
+      "fee": 0.041579737587
+    },
+    {
+      "time": 1798763160,
+      "product": "HYPE-USDC",
+      "side": "BUY",
+      "reason": "add",
+      "price": 70.12,
+      "qty": 0.236,
+      "fee": 0.0413708
+    },
+    {
+      "time": 1798763460,
+      "product": "ETH-USDC",
+      "side": "BUY",
+      "reason": "entry",
+      "price": 1599.34,
+      "qty": 0.01038478,
+      "fee": 0.041521985113
+    },
+    {
+      "time": 1798766220,
+      "product": "ZEC-USDC",
+      "side": "SELL",
+      "reason": "stop",
+      "price": 979.37,
+      "qty": 0.01640906,
+      "fee": 0.080352705461,
+      "pnl": -0.6832863856479996
+    },
+    {
+      "time": 1798766460,
+      "product": "ZEC-USDC",
+      "side": "BUY",
+      "reason": "entry",
+      "price": 986.86,
+      "qty": 0.0167118,
+      "fee": 0.04123051737
+    },
+    {
+      "time": 1798766700,
+      "product": "PUMP-USDC",
+      "side": "SELL",
+      "reason": "stop",
+      "price": 0.003554,
+      "qty": 4519,
+      "fee": 0.08030263,
+      "pnl": -0.6776805375000006
+    },
+    {
+      "time": 1798766820,
+      "product": "PUMP-USDC",
+      "side": "BUY",
+      "reason": "entry",
+      "price": 0.003598,
+      "qty": 4576,
+      "fee": 0.04116112
+    },
+    {
+      "time": 1798767360,
+      "product": "PUMP-USDC",
+      "side": "BUY",
+      "reason": "add",
+      "price": 0.003612,
+      "qty": 4547,
+      "fee": 0.041059410000000005
+    },
+    {
+      "time": 1798770060,
+      "product": "STRK-USDC",
+      "side": "SELL",
+      "reason": "stop",
+      "price": 0.07571,
+      "qty": 213.5,
+      "fee": 0.080820425,
+      "pnl": -0.5835435374999953
+    },
+    {
+      "time": 1798770060,
+      "product": "PUMP-USDC",
+      "side": "BUY",
+      "reason": "add",
+      "price": 0.003628,
+      "qty": 4534,
+      "fee": 0.04112338
+    },
+    {
+      "time": 1798770360,
+      "product": "PUMP-USDC",
+      "side": "BUY",
+      "reason": "add",
+      "price": 0.003638,
+      "qty": 4522,
+      "fee": 0.041127590000000006
+    },
+    {
+      "time": 1798771260,
+      "product": "ZEC-USDC",
+      "side": "BUY",
+      "reason": "add",
+      "price": 991.22,
+      "qty": 0.01661587,
+      "fee": 0.04117495665350001
+    },
+    {
+      "time": 1798771620,
+      "product": "PUMP-USDC",
+      "side": "BUY",
+      "reason": "add",
+      "price": 0.003663,
+      "qty": 4506,
+      "fee": 0.041263695
+    },
+    {
+      "time": 1798771860,
+      "product": "HYPE-USDC",
+      "side": "BUY",
+      "reason": "add",
+      "price": 70.27,
+      "qty": 0.234,
+      "fee": 0.041107950000000004
+    },
+    {
+      "time": 1798772160,
+      "product": "HYPE-USDC",
+      "side": "BUY",
+      "reason": "add",
+      "price": 70.39,
+      "qty": 0.229,
+      "fee": 0.04029827500000001
+    },
+    {
+      "time": 1798814040,
+      "product": "PUMP-USDC",
+      "side": "SELL",
+      "reason": "stop",
+      "price": 0.003745,
+      "qty": 22685,
+      "fee": 0.424776625,
+      "pnl": 2.0307351800000077
+    },
+    {
+      "time": 1798814100,
+      "product": "ZEC-USDC",
+      "side": "SELL",
+      "reason": "stop",
+      "price": 995.46,
+      "qty": 0.033327670000000004,
+      "fee": 0.16588181189100001,
+      "pnl": -0.03411451711449587
+    },
+    {
+      "time": 1798814160,
+      "product": "PUMP-USDC",
+      "side": "BUY",
+      "reason": "entry",
+      "price": 0.003766,
+      "qty": 4444,
+      "fee": 0.04184026
+    },
+    {
+      "time": 1798814460,
+      "product": "NEAR-USDC",
+      "side": "BUY",
+      "reason": "entry",
+      "price": 2.6668,
+      "qty": 6.287,
+      "fee": 0.041915429
+    },
+    {
+      "time": 1798814760,
+      "product": "MON-USDC",
+      "side": "BUY",
+      "reason": "entry",
+      "price": 0.009047,
+      "qty": 1855,
+      "fee": 0.0419554625
+    },
+    {
+      "time": 1798815360,
+      "product": "VVV-USDC",
+      "side": "BUY",
+      "reason": "entry",
+      "price": 36.8105,
+      "qty": 0.454,
+      "fee": 0.04177991749999999
+    },
+    {
+      "time": 1798815840,
+      "product": "C98-USDC",
+      "side": "BUY",
+      "reason": "entry",
+      "price": 0.00815,
+      "qty": 2046.56,
+      "fee": 0.04169866
+    },
+    {
+      "time": 1798815960,
+      "product": "QNT-USDC",
+      "side": "BUY",
+      "reason": "entry",
+      "price": 117.16,
+      "qty": 0.143,
+      "fee": 0.0418847
+    },
+    {
+      "time": 1798816260,
+      "product": "ETH-USDC",
+      "side": "BUY",
+      "reason": "add",
+      "price": 1611.73,
+      "qty": 0.0103836,
+      "fee": 0.041838899070000005
+    },
+    {
+      "time": 1798816680,
+      "product": "C98-USDC",
+      "side": "SELL",
+      "reason": "stop",
+      "price": 0.007895,
+      "qty": 2046.56,
+      "fee": 0.080787956,
+      "pnl": -0.6443594160000004
+    },
+    {
+      "time": 1798816860,
+      "product": "C98-USDC",
+      "side": "BUY",
+      "reason": "entry",
+      "price": 0.007843,
+      "qty": 2037.97,
+      "fee": 0.039959496775
+    },
+    {
+      "time": 1798820820,
+      "product": "VVV-USDC",
+      "side": "SELL",
+      "reason": "tp",
+      "price": 39.881,
+      "qty": 0.454,
+      "fee": 0.045264935,
+      "pnl": 1.306962147500002
+    },
+    {
+      "time": 1798821060,
+      "product": "STRK-USDC",
+      "side": "BUY",
+      "reason": "entry",
+      "price": 0.0809,
+      "qty": 209,
+      "fee": 0.04227025
+    },
+    {
+      "time": 1798821360,
+      "product": "C98-USDC",
+      "side": "BUY",
+      "reason": "add",
+      "price": 0.007912,
+      "qty": 157.62,
+      "fee": 0.0031177236000000004
+    },
+    {
+      "time": 1798822200,
+      "product": "STRK-USDC",
+      "side": "SELL",
+      "reason": "stop",
+      "price": 0.07849,
+      "qty": 209,
+      "fee": 0.08202205000000001,
+      "pnl": -0.6279822999999958
+    },
+    {
+      "time": 1798822260,
+      "product": "STRK-USDC",
+      "side": "BUY",
+      "reason": "entry",
+      "price": 0.0792,
+      "qty": 205.51,
+      "fee": 0.04069098
+    },
+    {
+      "time": 1798822680,
+      "product": "C98-USDC",
+      "side": "SELL",
+      "reason": "stop",
+      "price": 0.007693,
+      "qty": 2195.59,
+      "fee": 0.08445336935,
+      "pnl": -0.46774486972499574
+    },
+    {
+      "time": 1798822860,
+      "product": "ENA-USDC",
+      "side": "BUY",
+      "reason": "entry",
+      "price": 0.12845,
+      "qty": 130.5,
+      "fee": 0.0419068125
+    },
+    {
+      "time": 1798824360,
+      "product": "STRK-USDC",
+      "side": "SELL",
+      "reason": "stop",
+      "price": 0.0774,
+      "qty": 205.51,
+      "fee": 0.07953237,
+      "pnl": -0.49014135000000003
+    },
+    {
+      "time": 1798824660,
+      "product": "BICO-USDC",
+      "side": "BUY",
+      "reason": "entry",
+      "price": 0.009015,
+      "qty": 1748.25,
+      "fee": 0.039401184375
+    },
+    {
+      "time": 1798825020,
+      "product": "PUMP-USDC",
+      "side": "SELL",
+      "reason": "stop",
+      "price": 0.003818,
+      "qty": 4444,
+      "fee": 0.08483596,
+      "pnl": 0.10441178000000306
+    },
+    {
+      "time": 1798825440,
+      "product": "C98-USDC",
+      "side": "BUY",
+      "reason": "entry",
+      "price": 0.008136,
+      "qty": 2072.87,
+      "fee": 0.04216217579999999
+    },
+    {
+      "time": 1798827180,
+      "product": "BICO-USDC",
+      "side": "SELL",
+      "reason": "stop",
+      "price": 0.009014,
+      "qty": 1748.25,
+      "fee": 0.07879362749999999,
+      "pnl": -0.11994306187500037
+    },
+    {
+      "time": 1798827360,
+      "product": "LIGHTER-USDC",
+      "side": "BUY",
+      "reason": "entry",
+      "price": 2.55,
+      "qty": 6.13,
+      "fee": 0.039078749999999995
+    },
+    {
+      "time": 1798829880,
+      "product": "QNT-USDC",
+      "side": "SELL",
+      "reason": "tp",
+      "price": 123.78,
+      "qty": 0.143,
+      "fee": 0.04425135,
+      "pnl": 0.8605239500000046
+    },
+    {
+      "time": 1798830060,
+      "product": "FARTCOIN-USDC",
+      "side": "BUY",
+      "reason": "entry",
+      "price": 0.07034,
+      "qty": 238.68,
+      "fee": 0.041971878000000004
+    },
+    {
+      "time": 1798830720,
+      "product": "NEAR-USDC",
+      "side": "SELL",
+      "reason": "stop",
+      "price": 2.6291,
+      "qty": 6.287,
+      "fee": 0.0826457585,
+      "pnl": -0.36158108749999585
+    },
+    {
+      "time": 1798830840,
+      "product": "LIGHTER-USDC",
+      "side": "SELL",
+      "reason": "stop",
+      "price": 2.461,
+      "qty": 6.13,
+      "fee": 0.07542965,
+      "pnl": -0.660078399999998
+    },
+    {
+      "time": 1798831080,
+      "product": "VVV-USDC",
+      "side": "BUY",
+      "reason": "entry",
+      "price": 37.9098,
+      "qty": 0.44,
+      "fee": 0.04170077999999999
+    },
+    {
+      "time": 1798831380,
+      "product": "STRK-USDC",
+      "side": "BUY",
+      "reason": "entry",
+      "price": 0.07912,
+      "qty": 196.42,
+      "fee": 0.038851876
+    },
+    {
+      "time": 1798834500,
+      "product": "VVV-USDC",
+      "side": "SELL",
+      "reason": "stop",
+      "price": 37.52,
+      "qty": 0.44,
+      "fee": 0.082544,
+      "pnl": -0.29575677999999783
+    },
+    {
+      "time": 1798834560,
+      "product": "VVV-USDC",
+      "side": "BUY",
+      "reason": "entry",
+      "price": 38.1051,
+      "qty": 0.429,
+      "fee": 0.040867719749999996
+    },
+    {
+      "time": 1798836000,
+      "product": "ENA-USDC",
+      "side": "SELL",
+      "reason": "stop",
+      "price": 0.12845,
+      "qty": 130.5,
+      "fee": 0.083813625,
+      "pnl": -0.1257204375000036
+    },
+    {
+      "time": 1798836120,
+      "product": "PUMP-USDC",
+      "side": "BUY",
+      "reason": "entry",
+      "price": 0.003781,
+      "qty": 4403,
+      "fee": 0.0416193575
+    },
+    {
+      "time": 1798836840,
+      "product": "STRK-USDC",
+      "side": "SELL",
+      "reason": "stop",
+      "price": 0.07757,
+      "qty": 196.42,
+      "fee": 0.07618149699999999,
+      "pnl": -0.4194843729999995
+    },
+    {
+      "time": 1798836960,
+      "product": "PUMP-USDC",
+      "side": "SELL",
+      "reason": "stop",
+      "price": 0.003649,
+      "qty": 4403,
+      "fee": 0.080332735,
+      "pnl": -0.7031480924999993
+    },
+    {
+      "time": 1798836960,
+      "product": "STRK-USDC",
+      "side": "BUY",
+      "reason": "entry",
+      "price": 0.07862,
+      "qty": 192.7,
+      "fee": 0.037875185
+    },
+    {
+      "time": 1798837260,
+      "product": "NEAR-USDC",
+      "side": "BUY",
+      "reason": "entry",
+      "price": 2.6516,
+      "qty": 6.014,
+      "fee": 0.039866806000000005
+    },
+    {
+      "time": 1798837320,
+      "product": "FARTCOIN-USDC",
+      "side": "SELL",
+      "reason": "stop",
+      "price": 0.06947,
+      "qty": 238.68,
+      "fee": 0.08290549800000001,
+      "pnl": -0.3325289759999954
+    },
+    {
+      "time": 1798837380,
+      "product": "MON-USDC",
+      "side": "SELL",
+      "reason": "stop",
+      "price": 0.008765,
+      "qty": 1855,
+      "fee": 0.081295375,
+      "pnl": -0.6463608374999978
+    },
+    {
+      "time": 1798837560,
+      "product": "ENA-USDC",
+      "side": "BUY",
+      "reason": "entry",
+      "price": 0.12896,
+      "qty": 127.5,
+      "fee": 0.041106
+    },
+    {
+      "time": 1798837860,
+      "product": "FARTCOIN-USDC",
+      "side": "BUY",
+      "reason": "entry",
+      "price": 0.06938,
+      "qty": 232.3,
+      "fee": 0.040292435
+    },
+    {
+      "time": 1798838280,
+      "product": "HYPE-USDC",
+      "side": "SELL",
+      "reason": "stop",
+      "price": 71.12,
+      "qty": 0.9359999999999999,
+      "fee": 0.3328416,
+      "pnl": 0.37992007500001534
+    },
+    {
+      "time": 1798838280,
+      "product": "ETH-USDC",
+      "side": "SELL",
+      "reason": "stop",
+      "price": 1561.3,
+      "qty": 0.02076838,
+      "fee": 0.16212835846999998,
+      "pnl": -1.1641712218530031
+    },
+    {
+      "time": 1798838280,
+      "product": "VVV-USDC",
+      "side": "SELL",
+      "reason": "stop",
+      "price": 37.0954,
+      "qty": 0.429,
+      "fee": 0.07956963299999999,
+      "pnl": -0.5535986527500008
+    },
+    {
+      "time": 1798838340,
+      "product": "C98-USDC",
+      "side": "SELL",
+      "reason": "stop",
+      "price": 0.007933,
+      "qty": 2072.87,
+      "fee": 0.08222038855000001,
+      "pnl": -0.5451751743499926
+    },
+    {
+      "time": 1798838340,
+      "product": "STRK-USDC",
+      "side": "SELL",
+      "reason": "stop",
+      "price": 0.07601,
+      "qty": 192.7,
+      "fee": 0.073235635,
+      "pnl": -0.6140578199999975
+    },
+    {
+      "time": 1798838460,
+      "product": "VVV-USDC",
+      "side": "BUY",
+      "reason": "entry",
+      "price": 37.2681,
+      "qty": 0.429,
+      "fee": 0.03997003724999999
+    },
+    {
+      "time": 1798838700,
+      "product": "NEAR-USDC",
+      "side": "SELL",
+      "reason": "stop",
+      "price": 2.5494,
+      "qty": 6.014,
+      "fee": 0.076660458,
+      "pnl": -0.7311580639999988
+    },
+    {
+      "time": 1798838760,
+      "product": "HYPE-USDC",
+      "side": "BUY",
+      "reason": "entry",
+      "price": 71.48,
+      "qty": 0.223,
+      "fee": 0.039850100000000006
+    },
+    {
+      "time": 1798839060,
+      "product": "NEAR-USDC",
+      "side": "BUY",
+      "reason": "entry",
+      "price": 2.5947,
+      "qty": 6.166,
+      "fee": 0.0399973005
+    },
+    {
+      "time": 1798839540,
+      "product": "BICO-USDC",
+      "side": "BUY",
+      "reason": "entry",
+      "price": 0.009086,
+      "qty": 1753.36,
+      "fee": 0.0398275724
+    },
+    {
+      "time": 1798839660,
+      "product": "ENA-USDC",
+      "side": "SELL",
+      "reason": "stop",
+      "price": 0.12387,
+      "qty": 127.5,
+      "fee": 0.078967125,
+      "pnl": -0.7690481249999994
+    },
+    {
+      "time": 1798839960,
+      "product": "POPCAT-USDC",
+      "side": "BUY",
+      "reason": "entry",
+      "price": 0.03133,
+      "qty": 507.1,
+      "fee": 0.039718607499999996
+    },
+    {
+      "time": 1798840320,
+      "product": "POPCAT-USDC",
+      "side": "SELL",
+      "reason": "stop",
+      "price": 0.03023,
+      "qty": 507.1,
+      "fee": 0.076648165,
+      "pnl": -0.6741767724999956
+    },
+    {
+      "time": 1798840860,
+      "product": "POPCAT-USDC",
+      "side": "BUY",
+      "reason": "entry",
+      "price": 0.03099,
+      "qty": 513.33,
+      "fee": 0.039770241750000004
+    },
+    {
+      "time": 1798841160,
+      "product": "QNT-USDC",
+      "side": "BUY",
+      "reason": "entry",
+      "price": 121.14,
+      "qty": 0.131,
+      "fee": 0.03967335
+    },
+    {
+      "time": 1798841460,
+      "product": "ENA-USDC",
+      "side": "BUY",
+      "reason": "entry",
+      "price": 0.12569,
+      "qty": 126.4,
+      "fee": 0.03971804
+    },
+    {
+      "time": 1798842360,
+      "product": "POPCAT-USDC",
+      "side": "BUY",
+      "reason": "add",
+      "price": 0.03141,
+      "qty": 507.53,
+      "fee": 0.03985379325
+    },
+    {
+      "time": 1798842720,
+      "product": "FARTCOIN-USDC",
+      "side": "SELL",
+      "reason": "stop",
+      "price": 0.06703,
+      "qty": 232.3,
+      "fee": 0.077855345,
+      "pnl": -0.6640527799999951
+    },
+    {
+      "time": 1798843200,
+      "product": "FARTCOIN-USDC",
+      "side": "BUY",
+      "reason": "entry",
+      "price": 0.06772,
+      "qty": 233.26,
+      "fee": 0.039490918
+    },
+    {
+      "time": 1798843380,
+      "product": "POPCAT-USDC",
+      "side": "SELL",
+      "reason": "stop",
+      "price": 0.03033,
+      "qty": 1020.86,
+      "fee": 0.154813419,
+      "pnl": -1.1213676539999966
+    },
+    {
+      "time": 1798843380,
+      "product": "QNT-USDC",
+      "side": "SELL",
+      "reason": "stop",
+      "price": 117.88,
+      "qty": 0.131,
+      "fee": 0.0772114,
+      "pnl": -0.5439447499999996
+    },
+    {
+      "time": 1798843380,
+      "product": "ENA-USDC",
+      "side": "SELL",
+      "reason": "stop",
+      "price": 0.12171,
+      "qty": 126.4,
+      "fee": 0.07692072000000001,
+      "pnl": -0.6197107600000002
+    },
+    {
+      "time": 1798843380,
+      "product": "VVV-USDC",
+      "side": "SELL",
+      "reason": "exit",
+      "price": 36.60077838,
+      "qty": 0.429,
+      "fee": 0.0785086696251,
+      "pnl": -0.40475968185509537
+    },
+    {
+      "time": 1798843380,
+      "product": "HYPE-USDC",
+      "side": "SELL",
+      "reason": "exit",
+      "price": 70.75584599999999,
+      "qty": 0.223,
+      "fee": 0.07889276829,
+      "pnl": -0.2802292102900008
+    },
+    {
+      "time": 1798843380,
+      "product": "NEAR-USDC",
+      "side": "SELL",
+      "reason": "exit",
+      "price": 2.55378914,
+      "qty": 6.166,
+      "fee": 0.07873331918620001,
+      "pnl": -0.37098698244619754
+    },
+    {
+      "time": 1798843380,
+      "product": "BICO-USDC",
+      "side": "SELL",
+      "reason": "exit",
+      "price": 0.0089742048,
+      "qty": 1753.36,
+      "fee": 0.07867505864063999,
+      "pnl": -0.3145198629126398
+    },
+    {
+      "time": 1798843380,
+      "product": "FARTCOIN-USDC",
+      "side": "SELL",
+      "reason": "exit",
+      "price": 0.066596678,
+      "qty": 233.26,
+      "fee": 0.0776717055514,
+      "pnl": -0.37918871327139847
+    },
+    {
+      "time": 1798847160,
+      "product": "VVV-USDC",
+      "side": "BUY",
+      "reason": "entry",
+      "price": 36.5069,
+      "qty": 0.425,
+      "fee": 0.03878858125
+    },
+    {
+      "time": 1798847460,
+      "product": "QNT-USDC",
+      "side": "BUY",
+      "reason": "entry",
+      "price": 120.4,
+      "qty": 0.129,
+      "fee": 0.038829
+    },
+    {
+      "time": 1798847760,
+      "product": "POPCAT-USDC",
+      "side": "BUY",
+      "reason": "entry",
+      "price": 0.02988,
+      "qty": 519.05,
+      "fee": 0.038773035
+    }
+  ],
+  "targetIntents": [
+    {
+      "time": 1798761900,
+      "kind": "entry.new",
+      "product": "HYPE-USDC",
+      "summary": "Buy 0.237 HYPE @ 69.98 (TP 73.06, SL 68.74)",
+      "ok": true,
+      "detail": "limit order placed"
+    },
+    {
+      "time": 1798762200,
+      "kind": "entry.new",
+      "product": "STRK-USDC",
+      "summary": "Buy 213.5 STRK @ 0.07787 (TP 0.08659, SL 0.07359)",
+      "ok": true,
+      "detail": "limit order placed"
+    },
+    {
+      "time": 1798762260,
+      "kind": "stop.ratchet",
+      "product": "STRK-USDC",
+      "summary": "Raise STRK-USDC stop 0.07359 -> 0.07592 (limit 0.07516)",
+      "ok": true
+    },
+    {
+      "time": 1798762500,
+      "kind": "entry.new",
+      "product": "PUMP-USDC",
+      "summary": "Buy 4519 PUMP @ 0.003679 (TP 0.003977, SL 0.003543)",
+      "ok": true,
+      "detail": "limit order placed"
+    },
+    {
+      "time": 1798762560,
+      "kind": "stop.ratchet",
+      "product": "PUMP-USDC",
+      "summary": "Raise PUMP-USDC stop 0.003543 -> 0.00359 (limit 0.003554)",
+      "ok": true
+    },
+    {
+      "time": 1798762620,
+      "kind": "stop.ratchet",
+      "product": "STRK-USDC",
+      "summary": "Raise STRK-USDC stop 0.07592 -> 0.07648 (limit 0.07571)",
+      "ok": true
+    },
+    {
+      "time": 1798762800,
+      "kind": "entry.new",
+      "product": "ZEC-USDC",
+      "summary": "Buy 0.01640906 ZEC @ 1013.58 (TP 1090, SL 978.88)",
+      "ok": true,
+      "detail": "limit order placed"
+    },
+    {
+      "time": 1798762860,
+      "kind": "stop.ratchet",
+      "product": "ZEC-USDC",
+      "summary": "Raise ZEC-USDC stop 978.88 -> 989.27 (limit 979.37)",
+      "ok": true
+    },
+    {
+      "time": 1798763100,
+      "kind": "position.add",
+      "product": "HYPE-USDC",
+      "summary": "Add 0.236 HYPE @ 70.15 (TP 73.06, SL 68.74)",
+      "ok": true,
+      "detail": "limit order placed"
+    },
+    {
+      "time": 1798763400,
+      "kind": "entry.new",
+      "product": "ETH-USDC",
+      "summary": "Buy 0.01038478 ETH @ 1599.75 (TP 1657.35, SL 1577.08)",
+      "ok": true,
+      "detail": "limit order placed"
+    },
+    {
+      "time": 1798766400,
+      "kind": "entry.new",
+      "product": "ZEC-USDC",
+      "summary": "Buy 0.0167118 ZEC @ 987.03 (TP 1068.1, SL 950.91)",
+      "ok": true,
+      "detail": "limit order placed"
+    },
+    {
+      "time": 1798766460,
+      "kind": "stop.ratchet",
+      "product": "ZEC-USDC",
+      "summary": "Raise ZEC-USDC stop 950.91 -> 962.18 (limit 952.55)",
+      "ok": true
+    },
+    {
+      "time": 1798766700,
+      "kind": "entry.new",
+      "product": "PUMP-USDC",
+      "summary": "Buy 4576 PUMP @ 0.003598 (TP 0.003909, SL 0.003461)",
+      "ok": true,
+      "detail": "limit order placed"
+    },
+    {
+      "time": 1798766820,
+      "kind": "stop.ratchet",
+      "product": "PUMP-USDC",
+      "summary": "Raise PUMP-USDC stop 0.003461 -> 0.003508 (limit 0.003472)",
+      "ok": true
+    },
+    {
+      "time": 1798767300,
+      "kind": "position.add",
+      "product": "PUMP-USDC",
+      "summary": "Add 4547 PUMP @ 0.003621 (TP 0.003909, SL 0.003508)",
+      "ok": true,
+      "detail": "limit order placed"
+    },
+    {
+      "time": 1798769160,
+      "kind": "stop.ratchet",
+      "product": "PUMP-USDC",
+      "summary": "Raise PUMP-USDC stop 0.003508 -> 0.003535 (limit 0.003499)",
+      "ok": true
+    },
+    {
+      "time": 1798770000,
+      "kind": "position.add",
+      "product": "PUMP-USDC",
+      "summary": "Add 4534 PUMP @ 0.003635 (TP 0.003909, SL 0.003535)",
+      "ok": true,
+      "detail": "limit order placed"
+    },
+    {
+      "time": 1798770300,
+      "kind": "position.add",
+      "product": "PUMP-USDC",
+      "summary": "Add 4522 PUMP @ 0.003639 (TP 0.003909, SL 0.003535)",
+      "ok": true,
+      "detail": "limit order placed"
+    },
+    {
+      "time": 1798771200,
+      "kind": "position.add",
+      "product": "ZEC-USDC",
+      "summary": "Add 0.01661587 ZEC @ 991.47 (TP 1068.1, SL 962.18)",
+      "ok": true,
+      "detail": "limit order placed"
+    },
+    {
+      "time": 1798771260,
+      "kind": "stop.ratchet",
+      "product": "ZEC-USDC",
+      "summary": "Raise ZEC-USDC stop 962.18 -> 969.81 (limit 960.11)",
+      "ok": true
+    },
+    {
+      "time": 1798771260,
+      "kind": "stop.ratchet",
+      "product": "PUMP-USDC",
+      "summary": "Raise PUMP-USDC stop 0.003535 -> 0.003576 (limit 0.00354)",
+      "ok": true
+    },
+    {
+      "time": 1798771500,
+      "kind": "position.add",
+      "product": "PUMP-USDC",
+      "summary": "Add 4506 PUMP @ 0.003668 (TP 0.003909, SL 0.003576)",
+      "ok": true,
+      "detail": "limit order placed"
+    },
+    {
+      "time": 1798771800,
+      "kind": "position.add",
+      "product": "HYPE-USDC",
+      "summary": "Add 0.234 HYPE @ 70.28 (TP 73.06, SL 68.74)",
+      "ok": true,
+      "detail": "limit order placed"
+    },
+    {
+      "time": 1798772100,
+      "kind": "position.add",
+      "product": "HYPE-USDC",
+      "summary": "Add 0.229 HYPE @ 70.4 (TP 73.06, SL 68.74)",
+      "ok": true,
+      "detail": "limit order placed"
+    },
+    {
+      "time": 1798772160,
+      "kind": "stop.ratchet",
+      "product": "ZEC-USDC",
+      "summary": "Raise ZEC-USDC stop 969.81 -> 976.93 (limit 967.16)",
+      "ok": true
+    },
+    {
+      "time": 1798777920,
+      "kind": "stop.ratchet",
+      "product": "ZEC-USDC",
+      "summary": "Raise ZEC-USDC stop 976.93 -> 984.42 (limit 974.57)",
+      "ok": true
+    },
+    {
+      "time": 1798784580,
+      "kind": "stop.ratchet",
+      "product": "ZEC-USDC",
+      "summary": "Raise ZEC-USDC stop 984.42 -> 998.99 (limit 989)",
+      "ok": true
+    },
+    {
+      "time": 1798797000,
+      "kind": "stop.ratchet",
+      "product": "HYPE-USDC",
+      "summary": "Raise HYPE-USDC stop 68.74 -> 69.24 (limit 68.54)",
+      "ok": true
+    },
+    {
+      "time": 1798800900,
+      "kind": "stop.ratchet",
+      "product": "HYPE-USDC",
+      "summary": "Raise HYPE-USDC stop 69.24 -> 69.69 (limit 68.99)",
+      "ok": true
+    },
+    {
+      "time": 1798801260,
+      "kind": "stop.ratchet",
+      "product": "ZEC-USDC",
+      "summary": "Raise ZEC-USDC stop 998.99 -> 1005.52 (limit 995.46)",
+      "ok": true
+    },
+    {
+      "time": 1798801800,
+      "kind": "stop.ratchet",
+      "product": "HYPE-USDC",
+      "summary": "Raise HYPE-USDC stop 69.69 -> 70.25 (limit 69.54)",
+      "ok": true
+    },
+    {
+      "time": 1798803060,
+      "kind": "stop.ratchet",
+      "product": "PUMP-USDC",
+      "summary": "Raise PUMP-USDC stop 0.003576 -> 0.0036 (limit 0.003564)",
+      "ok": true
+    },
+    {
+      "time": 1798805340,
+      "kind": "stop.ratchet",
+      "product": "PUMP-USDC",
+      "summary": "Raise PUMP-USDC stop 0.0036 -> 0.003628 (limit 0.003591)",
+      "ok": true
+    },
+    {
+      "time": 1798805520,
+      "kind": "stop.ratchet",
+      "product": "PUMP-USDC",
+      "summary": "Raise PUMP-USDC stop 0.003628 -> 0.003665 (limit 0.003628)",
+      "ok": true
+    },
+    {
+      "time": 1798809240,
+      "kind": "tp.set",
+      "product": "HYPE-USDC",
+      "summary": "Raise HYPE-USDC take-profit 73.06 -> 73.07",
+      "ok": true
+    },
+    {
+      "time": 1798809240,
+      "kind": "stop.ratchet",
+      "product": "HYPE-USDC",
+      "summary": "Raise HYPE-USDC stop 70.25 -> 70.89 (limit 70.18)",
+      "ok": true
+    },
+    {
+      "time": 1798809240,
+      "kind": "stop.ratchet",
+      "product": "PUMP-USDC",
+      "summary": "Raise PUMP-USDC stop 0.003665 -> 0.003719 (limit 0.003681)",
+      "ok": true
+    },
+    {
+      "time": 1798809360,
+      "kind": "tp.set",
+      "product": "HYPE-USDC",
+      "summary": "Raise HYPE-USDC take-profit 73.07 -> 73.15",
+      "ok": true
+    },
+    {
+      "time": 1798809480,
+      "kind": "tp.set",
+      "product": "HYPE-USDC",
+      "summary": "Raise HYPE-USDC take-profit 73.15 -> 73.19",
+      "ok": true
+    },
+    {
+      "time": 1798810020,
+      "kind": "tp.set",
+      "product": "HYPE-USDC",
+      "summary": "Raise HYPE-USDC take-profit 73.19 -> 73.28",
+      "ok": true
+    },
+    {
+      "time": 1798810080,
+      "kind": "tp.set",
+      "product": "HYPE-USDC",
+      "summary": "Raise HYPE-USDC take-profit 73.28 -> 73.4",
+      "ok": true
+    },
+    {
+      "time": 1798810140,
+      "kind": "tp.set",
+      "product": "HYPE-USDC",
+      "summary": "Raise HYPE-USDC take-profit 73.4 -> 73.46",
+      "ok": true
+    },
+    {
+      "time": 1798810140,
+      "kind": "tp.set",
+      "product": "PUMP-USDC",
+      "summary": "Raise PUMP-USDC take-profit 0.003909 -> 0.00392",
+      "ok": true
+    },
+    {
+      "time": 1798810140,
+      "kind": "stop.ratchet",
+      "product": "PUMP-USDC",
+      "summary": "Raise PUMP-USDC stop 0.003719 -> 0.003783 (limit 0.003745)",
+      "ok": true
+    },
+    {
+      "time": 1798810320,
+      "kind": "tp.set",
+      "product": "PUMP-USDC",
+      "summary": "Raise PUMP-USDC take-profit 0.00392 -> 0.003925",
+      "ok": true
+    },
+    {
+      "time": 1798810440,
+      "kind": "tp.set",
+      "product": "HYPE-USDC",
+      "summary": "Raise HYPE-USDC take-profit 73.46 -> 73.47",
+      "ok": true
+    },
+    {
+      "time": 1798811220,
+      "kind": "tp.set",
+      "product": "PUMP-USDC",
+      "summary": "Raise PUMP-USDC take-profit 0.003925 -> 0.003928",
+      "ok": true
+    },
+    {
+      "time": 1798814100,
+      "kind": "entry.new",
+      "product": "PUMP-USDC",
+      "summary": "Buy 4444 PUMP @ 0.003766 (TP 0.004072, SL 0.003594)",
+      "ok": true,
+      "detail": "limit order placed"
+    },
+    {
+      "time": 1798814160,
+      "kind": "stop.ratchet",
+      "product": "PUMP-USDC",
+      "summary": "Raise PUMP-USDC stop 0.003594 -> 0.003682 (limit 0.003645)",
+      "ok": true
+    },
+    {
+      "time": 1798814400,
+      "kind": "entry.new",
+      "product": "NEAR-USDC",
+      "summary": "Buy 6.287 NEAR @ 2.6669 (TP 2.8519, SL 2.5784)",
+      "ok": true,
+      "detail": "limit order placed"
+    },
+    {
+      "time": 1798814460,
+      "kind": "stop.ratchet",
+      "product": "NEAR-USDC",
+      "summary": "Raise NEAR-USDC stop 2.5784 -> 2.611 (limit 2.5848)",
+      "ok": true
+    },
+    {
+      "time": 1798814700,
+      "kind": "entry.new",
+      "product": "MON-USDC",
+      "summary": "Buy 1855 MON @ 0.009047 (TP 0.009869, SL 0.00878)",
+      "ok": true,
+      "detail": "limit order placed"
+    },
+    {
+      "time": 1798815000,
+      "kind": "entry.new",
+      "product": "PENGU-USDC",
+      "summary": "Buy 4568 PENGU @ 0.003666 (TP 0.003913, SL 0.003514)",
+      "ok": true,
+      "detail": "limit order placed"
+    },
+    {
+      "time": 1798815300,
+      "kind": "entry.cancelled",
+      "product": "PENGU-USDC",
+      "summary": "Cancelled unfilled entry PENGU-USDC after 5 min",
+      "ok": true
+    },
+    {
+      "time": 1798815300,
+      "kind": "entry.new",
+      "product": "VVV-USDC",
+      "summary": "Buy 0.454 VVV @ 36.8105 (TP 39.6019, SL 35.0247)",
+      "ok": true,
+      "detail": "limit order placed"
+    },
+    {
+      "time": 1798815360,
+      "kind": "stop.ratchet",
+      "product": "VVV-USDC",
+      "summary": "Raise VVV-USDC stop 35.0247 -> 35.9775 (limit 35.6177)",
+      "ok": true
+    },
+    {
+      "time": 1798815600,
+      "kind": "entry.new",
+      "product": "C98-USDC",
+      "summary": "Buy 2046.56 C98 @ 0.00817 (TP 0.009538, SL 0.007336)",
+      "ok": true,
+      "detail": "limit order placed"
+    },
+    {
+      "time": 1798815840,
+      "kind": "stop.ratchet",
+      "product": "C98-USDC",
+      "summary": "Raise C98-USDC stop 0.007336 -> 0.007975 (limit 0.007895)",
+      "ok": true
+    },
+    {
+      "time": 1798815900,
+      "kind": "entry.new",
+      "product": "QNT-USDC",
+      "summary": "Buy 0.143 QNT @ 117.16 (TP 122.32, SL 114.28)",
+      "ok": true,
+      "detail": "limit order placed"
+    },
+    {
+      "time": 1798816200,
+      "kind": "position.add",
+      "product": "ETH-USDC",
+      "summary": "Add 0.0103836 ETH @ 1612.04 (TP 1657.35, SL 1577.08)",
+      "ok": true,
+      "detail": "limit order placed"
+    },
+    {
+      "time": 1798816560,
+      "kind": "stop.ratchet",
+      "product": "QNT-USDC",
+      "summary": "Raise QNT-USDC stop 114.28 -> 115.03 (limit 113.87)",
+      "ok": true
+    },
+    {
+      "time": 1798816800,
+      "kind": "entry.new",
+      "product": "C98-USDC",
+      "summary": "Buy 2037.97 C98 @ 0.007912 (TP 0.009315, SL 0.007099)",
+      "ok": true,
+      "detail": "limit order placed"
+    },
+    {
+      "time": 1798816860,
+      "kind": "stop.ratchet",
+      "product": "C98-USDC",
+      "summary": "Raise C98-USDC stop 0.007099 -> 0.007671 (limit 0.007594)",
+      "ok": true
+    },
+    {
+      "time": 1798817100,
+      "kind": "stop.ratchet",
+      "product": "PUMP-USDC",
+      "summary": "Raise PUMP-USDC stop 0.003682 -> 0.003718 (limit 0.00368)",
+      "ok": true
+    },
+    {
+      "time": 1798817160,
+      "kind": "stop.ratchet",
+      "product": "NEAR-USDC",
+      "summary": "Raise NEAR-USDC stop 2.611 -> 2.634 (limit 2.6076)",
+      "ok": true
+    },
+    {
+      "time": 1798818120,
+      "kind": "stop.ratchet",
+      "product": "VVV-USDC",
+      "summary": "Raise VVV-USDC stop 35.9775 -> 36.3302 (limit 35.9668)",
+      "ok": true
+    },
+    {
+      "time": 1798818300,
+      "kind": "stop.ratchet",
+      "product": "VVV-USDC",
+      "summary": "Raise VVV-USDC stop 36.3302 -> 36.5835 (limit 36.2176)",
+      "ok": true
+    },
+    {
+      "time": 1798819380,
+      "kind": "stop.ratchet",
+      "product": "VVV-USDC",
+      "summary": "Raise VVV-USDC stop 36.5835 -> 37.181 (limit 36.8091)",
+      "ok": true
+    },
+    {
+      "time": 1798819800,
+      "kind": "stop.ratchet",
+      "product": "VVV-USDC",
+      "summary": "Raise VVV-USDC stop 37.181 -> 37.613 (limit 37.2368)",
+      "ok": true
+    },
+    {
+      "time": 1798820160,
+      "kind": "stop.ratchet",
+      "product": "PUMP-USDC",
+      "summary": "Raise PUMP-USDC stop 0.003718 -> 0.003743 (limit 0.003705)",
+      "ok": true
+    },
+    {
+      "time": 1798820160,
+      "kind": "stop.ratchet",
+      "product": "VVV-USDC",
+      "summary": "Raise VVV-USDC stop 37.613 -> 37.9429 (limit 37.5634)",
+      "ok": true
+    },
+    {
+      "time": 1798820280,
+      "kind": "stop.ratchet",
+      "product": "PUMP-USDC",
+      "summary": "Raise PUMP-USDC stop 0.003743 -> 0.003804 (limit 0.003765)",
+      "ok": true
+    },
+    {
+      "time": 1798820340,
+      "kind": "tp.set",
+      "product": "HYPE-USDC",
+      "summary": "Raise HYPE-USDC take-profit 73.47 -> 73.61",
+      "ok": true
+    },
+    {
+      "time": 1798820340,
+      "kind": "tp.set",
+      "product": "VVV-USDC",
+      "summary": "Raise VVV-USDC take-profit 39.6019 -> 39.8225",
+      "ok": true
+    },
+    {
+      "time": 1798820340,
+      "kind": "stop.ratchet",
+      "product": "VVV-USDC",
+      "summary": "Raise VVV-USDC stop 37.9429 -> 38.4424 (limit 38.0579)",
+      "ok": true
+    },
+    {
+      "time": 1798820400,
+      "kind": "tp.set",
+      "product": "HYPE-USDC",
+      "summary": "Raise HYPE-USDC take-profit 73.61 -> 73.64",
+      "ok": true
+    },
+    {
+      "time": 1798820580,
+      "kind": "stop.ratchet",
+      "product": "PUMP-USDC",
+      "summary": "Raise PUMP-USDC stop 0.003804 -> 0.003829 (limit 0.00379)",
+      "ok": true
+    },
+    {
+      "time": 1798820760,
+      "kind": "tp.set",
+      "product": "VVV-USDC",
+      "summary": "Raise VVV-USDC take-profit 39.8225 -> 39.881",
+      "ok": true
+    },
+    {
+      "time": 1798821000,
+      "kind": "entry.new",
+      "product": "STRK-USDC",
+      "summary": "Buy 209 STRK @ 0.08093 (TP 0.09078, SL 0.07486)",
+      "ok": true,
+      "detail": "limit order placed"
+    },
+    {
+      "time": 1798821060,
+      "kind": "stop.ratchet",
+      "product": "STRK-USDC",
+      "summary": "Raise STRK-USDC stop 0.07486 -> 0.07929 (limit 0.07849)",
+      "ok": true
+    },
+    {
+      "time": 1798821300,
+      "kind": "position.add",
+      "product": "C98-USDC",
+      "summary": "Add 157.62 C98 @ 0.007919 (TP 0.009315, SL 0.007671)",
+      "ok": true,
+      "detail": "limit order placed"
+    },
+    {
+      "time": 1798821360,
+      "kind": "stop.ratchet",
+      "product": "C98-USDC",
+      "summary": "Raise C98-USDC stop 0.007671 -> 0.007721 (limit 0.007643)",
+      "ok": true
+    },
+    {
+      "time": 1798822200,
+      "kind": "entry.new",
+      "product": "STRK-USDC",
+      "summary": "Buy 205.51 STRK @ 0.07923 (TP 0.0891, SL 0.07471)",
+      "ok": true,
+      "detail": "limit order placed"
+    },
+    {
+      "time": 1798822260,
+      "kind": "stop.ratchet",
+      "product": "STRK-USDC",
+      "summary": "Raise STRK-USDC stop 0.07471 -> 0.0776 (limit 0.07682)",
+      "ok": true
+    },
+    {
+      "time": 1798822320,
+      "kind": "stop.ratchet",
+      "product": "C98-USDC",
+      "summary": "Raise C98-USDC stop 0.007721 -> 0.007771 (limit 0.007693)",
+      "ok": true
+    },
+    {
+      "time": 1798822800,
+      "kind": "entry.new",
+      "product": "ENA-USDC",
+      "summary": "Buy 130.5 ENA @ 0.12845 (TP 0.13713, SL 0.12481)",
+      "ok": true,
+      "detail": "limit order placed"
+    },
+    {
+      "time": 1798823100,
+      "kind": "tp.set",
+      "product": "HYPE-USDC",
+      "summary": "Raise HYPE-USDC take-profit 73.64 -> 73.87",
+      "ok": true
+    },
+    {
+      "time": 1798823100,
+      "kind": "stop.ratchet",
+      "product": "ENA-USDC",
+      "summary": "Raise ENA-USDC stop 0.12481 -> 0.12563 (limit 0.12437)",
+      "ok": true
+    },
+    {
+      "time": 1798823160,
+      "kind": "tp.set",
+      "product": "HYPE-USDC",
+      "summary": "Raise HYPE-USDC take-profit 73.87 -> 73.94",
+      "ok": true
+    },
+    {
+      "time": 1798823160,
+      "kind": "stop.ratchet",
+      "product": "HYPE-USDC",
+      "summary": "Raise HYPE-USDC stop 70.89 -> 71.37 (limit 70.65)",
+      "ok": true
+    },
+    {
+      "time": 1798823160,
+      "kind": "stop.ratchet",
+      "product": "STRK-USDC",
+      "summary": "Raise STRK-USDC stop 0.0776 -> 0.07819 (limit 0.0774)",
+      "ok": true
+    },
+    {
+      "time": 1798823220,
+      "kind": "tp.set",
+      "product": "HYPE-USDC",
+      "summary": "Raise HYPE-USDC take-profit 73.94 -> 74.13",
+      "ok": true
+    },
+    {
+      "time": 1798823280,
+      "kind": "tp.set",
+      "product": "HYPE-USDC",
+      "summary": "Raise HYPE-USDC take-profit 74.13 -> 74.19",
+      "ok": true
+    },
+    {
+      "time": 1798823280,
+      "kind": "stop.ratchet",
+      "product": "ENA-USDC",
+      "summary": "Raise ENA-USDC stop 0.12563 -> 0.12652 (limit 0.12525)",
+      "ok": true
+    },
+    {
+      "time": 1798823400,
+      "kind": "stop.ratchet",
+      "product": "QNT-USDC",
+      "summary": "Raise QNT-USDC stop 115.03 -> 115.8 (limit 114.64)",
+      "ok": true
+    },
+    {
+      "time": 1798823460,
+      "kind": "stop.ratchet",
+      "product": "MON-USDC",
+      "summary": "Raise MON-USDC stop 0.00878 -> 0.008854 (limit 0.008765)",
+      "ok": true
+    },
+    {
+      "time": 1798823580,
+      "kind": "tp.set",
+      "product": "HYPE-USDC",
+      "summary": "Raise HYPE-USDC take-profit 74.19 -> 74.25",
+      "ok": true
+    },
+    {
+      "time": 1798823640,
+      "kind": "tp.set",
+      "product": "HYPE-USDC",
+      "summary": "Raise HYPE-USDC take-profit 74.25 -> 74.3",
+      "ok": true
+    },
+    {
+      "time": 1798823700,
+      "kind": "tp.set",
+      "product": "HYPE-USDC",
+      "summary": "Raise HYPE-USDC take-profit 74.3 -> 74.43",
+      "ok": true
+    },
+    {
+      "time": 1798823700,
+      "kind": "stop.ratchet",
+      "product": "HYPE-USDC",
+      "summary": "Raise HYPE-USDC stop 71.37 -> 71.84 (limit 71.12)",
+      "ok": true
+    },
+    {
+      "time": 1798823700,
+      "kind": "stop.ratchet",
+      "product": "PUMP-USDC",
+      "summary": "Raise PUMP-USDC stop 0.003829 -> 0.003857 (limit 0.003818)",
+      "ok": true
+    },
+    {
+      "time": 1798823700,
+      "kind": "stop.ratchet",
+      "product": "QNT-USDC",
+      "summary": "Raise QNT-USDC stop 115.8 -> 117.04 (limit 115.86)",
+      "ok": true
+    },
+    {
+      "time": 1798823760,
+      "kind": "stop.ratchet",
+      "product": "QNT-USDC",
+      "summary": "Raise QNT-USDC stop 117.04 -> 118.34 (limit 117.15)",
+      "ok": true
+    },
+    {
+      "time": 1798823880,
+      "kind": "stop.ratchet",
+      "product": "NEAR-USDC",
+      "summary": "Raise NEAR-USDC stop 2.634 -> 2.6557 (limit 2.6291)",
+      "ok": true
+    },
+    {
+      "time": 1798823940,
+      "kind": "stop.ratchet",
+      "product": "ENA-USDC",
+      "summary": "Raise ENA-USDC stop 0.12652 -> 0.12746 (limit 0.12618)",
+      "ok": true
+    },
+    {
+      "time": 1798824600,
+      "kind": "tp.set",
+      "product": "QNT-USDC",
+      "summary": "Raise QNT-USDC take-profit 122.32 -> 122.87",
+      "ok": true
+    },
+    {
+      "time": 1798824600,
+      "kind": "entry.new",
+      "product": "BICO-USDC",
+      "summary": "Buy 1748.25 BICO @ 0.009035 (TP 0.010384, SL 0.008078)",
+      "ok": true,
+      "detail": "limit order placed"
+    },
+    {
+      "time": 1798824660,
+      "kind": "tp.set",
+      "product": "HYPE-USDC",
+      "summary": "Raise HYPE-USDC take-profit 74.43 -> 74.45",
+      "ok": true
+    },
+    {
+      "time": 1798824660,
+      "kind": "stop.ratchet",
+      "product": "BICO-USDC",
+      "summary": "Raise BICO-USDC stop 0.008078 -> 0.008812 (limit 0.008723)",
+      "ok": true
+    },
+    {
+      "time": 1798824720,
+      "kind": "tp.set",
+      "product": "HYPE-USDC",
+      "summary": "Raise HYPE-USDC take-profit 74.45 -> 74.53",
+      "ok": true
+    },
+    {
+      "time": 1798824840,
+      "kind": "tp.set",
+      "product": "QNT-USDC",
+      "summary": "Raise QNT-USDC take-profit 122.87 -> 122.91",
+      "ok": true
+    },
+    {
+      "time": 1798825200,
+      "kind": "entry.new",
+      "product": "C98-USDC",
+      "summary": "Buy 2072.87 C98 @ 0.008141 (TP 0.009524, SL 0.007369)",
+      "ok": true,
+      "detail": "limit order placed"
+    },
+    {
+      "time": 1798825260,
+      "kind": "stop.ratchet",
+      "product": "BICO-USDC",
+      "summary": "Raise BICO-USDC stop 0.008812 -> 0.008915 (limit 0.008825)",
+      "ok": true
+    },
+    {
+      "time": 1798825380,
+      "kind": "stop.ratchet",
+      "product": "BICO-USDC",
+      "summary": "Raise BICO-USDC stop 0.008915 -> 0.009004 (limit 0.008913)",
+      "ok": true
+    },
+    {
+      "time": 1798825440,
+      "kind": "stop.ratchet",
+      "product": "C98-USDC",
+      "summary": "Raise C98-USDC stop 0.007369 -> 0.007956 (limit 0.007876)",
+      "ok": true
+    },
+    {
+      "time": 1798825980,
+      "kind": "stop.ratchet",
+      "product": "BICO-USDC",
+      "summary": "Raise BICO-USDC stop 0.009004 -> 0.009106 (limit 0.009014)",
+      "ok": true
+    },
+    {
+      "time": 1798827300,
+      "kind": "entry.new",
+      "product": "LIGHTER-USDC",
+      "summary": "Buy 6.13 LIGHTER @ 2.55 (TP 2.749, SL 2.425)",
+      "ok": true,
+      "detail": "limit order placed"
+    },
+    {
+      "time": 1798827360,
+      "kind": "stop.ratchet",
+      "product": "LIGHTER-USDC",
+      "summary": "Raise LIGHTER-USDC stop 2.425 -> 2.486 (limit 2.461)",
+      "ok": true
+    },
+    {
+      "time": 1798829640,
+      "kind": "tp.set",
+      "product": "QNT-USDC",
+      "summary": "Raise QNT-USDC take-profit 122.91 -> 122.96",
+      "ok": true
+    },
+    {
+      "time": 1798829760,
+      "kind": "tp.set",
+      "product": "QNT-USDC",
+      "summary": "Raise QNT-USDC take-profit 122.96 -> 123.56",
+      "ok": true
+    },
+    {
+      "time": 1798829760,
+      "kind": "stop.ratchet",
+      "product": "QNT-USDC",
+      "summary": "Raise QNT-USDC stop 118.34 -> 119.27 (limit 118.07)",
+      "ok": true
+    },
+    {
+      "time": 1798829820,
+      "kind": "tp.set",
+      "product": "QNT-USDC",
+      "summary": "Raise QNT-USDC take-profit 123.56 -> 123.78",
+      "ok": true
+    },
+    {
+      "time": 1798829820,
+      "kind": "stop.ratchet",
+      "product": "ENA-USDC",
+      "summary": "Raise ENA-USDC stop 0.12746 -> 0.12828 (limit 0.12699)",
+      "ok": true
+    },
+    {
+      "time": 1798830000,
+      "kind": "entry.new",
+      "product": "FARTCOIN-USDC",
+      "summary": "Buy 238.68 FARTCOIN @ 0.07034 (TP 0.07669, SL 0.06706)",
+      "ok": true,
+      "detail": "limit order placed"
+    },
+    {
+      "time": 1798830060,
+      "kind": "stop.ratchet",
+      "product": "FARTCOIN-USDC",
+      "summary": "Raise FARTCOIN-USDC stop 0.06706 -> 0.06858 (limit 0.06789)",
+      "ok": true
+    },
+    {
+      "time": 1798830240,
+      "kind": "stop.ratchet",
+      "product": "FARTCOIN-USDC",
+      "summary": "Raise FARTCOIN-USDC stop 0.06858 -> 0.06915 (limit 0.06845)",
+      "ok": true
+    },
+    {
+      "time": 1798830900,
+      "kind": "entry.new",
+      "product": "VVV-USDC",
+      "summary": "Buy 0.44 VVV @ 37.9098 (TP 40.8439, SL 36.6351)",
+      "ok": true,
+      "detail": "limit order placed"
+    },
+    {
+      "time": 1798831080,
+      "kind": "stop.ratchet",
+      "product": "VVV-USDC",
+      "summary": "Raise VVV-USDC stop 36.6351 -> 36.9648 (limit 36.5951)",
+      "ok": true
+    },
+    {
+      "time": 1798831200,
+      "kind": "entry.new",
+      "product": "STRK-USDC",
+      "summary": "Buy 196.42 STRK @ 0.07912 (TP 0.08925, SL 0.07486)",
+      "ok": true,
+      "detail": "limit order placed"
+    },
+    {
+      "time": 1798831260,
+      "kind": "stop.ratchet",
+      "product": "FARTCOIN-USDC",
+      "summary": "Raise FARTCOIN-USDC stop 0.06915 -> 0.07018 (limit 0.06947)",
+      "ok": true
+    },
+    {
+      "time": 1798831260,
+      "kind": "stop.ratchet",
+      "product": "VVV-USDC",
+      "summary": "Raise VVV-USDC stop 36.9648 -> 37.3103 (limit 36.9371)",
+      "ok": true
+    },
+    {
+      "time": 1798831380,
+      "kind": "stop.ratchet",
+      "product": "STRK-USDC",
+      "summary": "Raise STRK-USDC stop 0.07486 -> 0.07714 (limit 0.07636)",
+      "ok": true
+    },
+    {
+      "time": 1798831860,
+      "kind": "stop.ratchet",
+      "product": "VVV-USDC",
+      "summary": "Raise VVV-USDC stop 37.3103 -> 37.554 (limit 37.1784)",
+      "ok": true
+    },
+    {
+      "time": 1798832040,
+      "kind": "stop.ratchet",
+      "product": "STRK-USDC",
+      "summary": "Raise STRK-USDC stop 0.07714 -> 0.0778 (limit 0.07702)",
+      "ok": true
+    },
+    {
+      "time": 1798832580,
+      "kind": "stop.ratchet",
+      "product": "ENA-USDC",
+      "summary": "Raise ENA-USDC stop 0.12828 -> 0.12975 (limit 0.12845)",
+      "ok": true
+    },
+    {
+      "time": 1798832640,
+      "kind": "stop.ratchet",
+      "product": "VVV-USDC",
+      "summary": "Raise VVV-USDC stop 37.554 -> 37.899 (limit 37.52)",
+      "ok": true
+    },
+    {
+      "time": 1798834200,
+      "kind": "stop.ratchet",
+      "product": "STRK-USDC",
+      "summary": "Raise STRK-USDC stop 0.0778 -> 0.07836 (limit 0.07757)",
+      "ok": true
+    },
+    {
+      "time": 1798834500,
+      "kind": "entry.new",
+      "product": "VVV-USDC",
+      "summary": "Buy 0.429 VVV @ 38.1111 (TP 40.9205, SL 36.7993)",
+      "ok": true,
+      "detail": "limit order placed"
+    },
+    {
+      "time": 1798834560,
+      "kind": "stop.ratchet",
+      "product": "VVV-USDC",
+      "summary": "Raise VVV-USDC stop 36.7993 -> 37.1524 (limit 36.7808)",
+      "ok": true
+    },
+    {
+      "time": 1798835220,
+      "kind": "stop.ratchet",
+      "product": "VVV-USDC",
+      "summary": "Raise VVV-USDC stop 37.1524 -> 37.4702 (limit 37.0954)",
+      "ok": true
+    },
+    {
+      "time": 1798836000,
+      "kind": "entry.new",
+      "product": "PUMP-USDC",
+      "summary": "Buy 4403 PUMP @ 0.003782 (TP 0.004081, SL 0.003644)",
+      "ok": true,
+      "detail": "limit order placed"
+    },
+    {
+      "time": 1798836120,
+      "kind": "stop.ratchet",
+      "product": "PUMP-USDC",
+      "summary": "Raise PUMP-USDC stop 0.003644 -> 0.003686 (limit 0.003649)",
+      "ok": true
+    },
+    {
+      "time": 1798836540,
+      "kind": "stop.ratchet",
+      "product": "C98-USDC",
+      "summary": "Raise C98-USDC stop 0.007956 -> 0.008014 (limit 0.007933)",
+      "ok": true
+    },
+    {
+      "time": 1798836900,
+      "kind": "entry.new",
+      "product": "STRK-USDC",
+      "summary": "Buy 192.7 STRK @ 0.07862 (TP 0.0884, SL 0.07429)",
+      "ok": true,
+      "detail": "limit order placed"
+    },
+    {
+      "time": 1798836960,
+      "kind": "stop.ratchet",
+      "product": "STRK-USDC",
+      "summary": "Raise STRK-USDC stop 0.07429 -> 0.07678 (limit 0.07601)",
+      "ok": true
+    },
+    {
+      "time": 1798837200,
+      "kind": "entry.new",
+      "product": "NEAR-USDC",
+      "summary": "Buy 6.014 NEAR @ 2.6516 (TP 2.8306, SL 2.5752)",
+      "ok": true,
+      "detail": "limit order placed"
+    },
+    {
+      "time": 1798837500,
+      "kind": "entry.new",
+      "product": "ENA-USDC",
+      "summary": "Buy 127.5 ENA @ 0.12907 (TP 0.13807, SL 0.12513)",
+      "ok": true,
+      "detail": "limit order placed"
+    },
+    {
+      "time": 1798837800,
+      "kind": "entry.new",
+      "product": "FARTCOIN-USDC",
+      "summary": "Buy 232.3 FARTCOIN @ 0.06953 (TP 0.07584, SL 0.0664)",
+      "ok": true,
+      "detail": "limit order placed"
+    },
+    {
+      "time": 1798837860,
+      "kind": "stop.ratchet",
+      "product": "FARTCOIN-USDC",
+      "summary": "Raise FARTCOIN-USDC stop 0.0664 -> 0.06771 (limit 0.06703)",
+      "ok": true
+    },
+    {
+      "time": 1798838400,
+      "kind": "entry.new",
+      "product": "VVV-USDC",
+      "summary": "Buy 0.429 VVV @ 37.3023 (TP 40.2248, SL 35.9663)",
+      "ok": true,
+      "detail": "limit order placed"
+    },
+    {
+      "time": 1798838460,
+      "kind": "stop.ratchet",
+      "product": "VVV-USDC",
+      "summary": "Raise VVV-USDC stop 35.9663 -> 36.3632 (limit 35.9995)",
+      "ok": true
+    },
+    {
+      "time": 1798838700,
+      "kind": "entry.new",
+      "product": "HYPE-USDC",
+      "summary": "Buy 0.223 HYPE @ 71.48 (TP 74.69, SL 70.23)",
+      "ok": true,
+      "detail": "limit order placed"
+    },
+    {
+      "time": 1798839000,
+      "kind": "entry.new",
+      "product": "NEAR-USDC",
+      "summary": "Buy 6.166 NEAR @ 2.5967 (TP 2.7859, SL 2.5166)",
+      "ok": true,
+      "detail": "limit order placed"
+    },
+    {
+      "time": 1798839300,
+      "kind": "stop.ratchet",
+      "product": "NEAR-USDC",
+      "summary": "Raise NEAR-USDC stop 2.5166 -> 2.54 (limit 2.5146)",
+      "ok": true
+    },
+    {
+      "time": 1798839300,
+      "kind": "entry.new",
+      "product": "BICO-USDC",
+      "summary": "Buy 1753.36 BICO @ 0.009133 (TP 0.010542, SL 0.008215)",
+      "ok": true,
+      "detail": "limit order placed"
+    },
+    {
+      "time": 1798839540,
+      "kind": "stop.ratchet",
+      "product": "BICO-USDC",
+      "summary": "Raise BICO-USDC stop 0.008215 -> 0.008858 (limit 0.008769)",
+      "ok": true
+    },
+    {
+      "time": 1798839900,
+      "kind": "entry.new",
+      "product": "POPCAT-USDC",
+      "summary": "Buy 507.1 POPCAT @ 0.03144 (TP 0.03514, SL 0.02936)",
+      "ok": true,
+      "detail": "limit order placed"
+    },
+    {
+      "time": 1798839960,
+      "kind": "stop.ratchet",
+      "product": "POPCAT-USDC",
+      "summary": "Raise POPCAT-USDC stop 0.02936 -> 0.03054 (limit 0.03023)",
+      "ok": true
+    },
+    {
+      "time": 1798840500,
+      "kind": "entry.new",
+      "product": "POPCAT-USDC",
+      "summary": "Buy 518.52 POPCAT @ 0.03063 (TP 0.03433, SL 0.02855)",
+      "ok": true,
+      "detail": "limit order placed"
+    },
+    {
+      "time": 1798840800,
+      "kind": "entry.cancelled",
+      "product": "POPCAT-USDC",
+      "summary": "Cancelled unfilled entry POPCAT-USDC after 5 min",
+      "ok": true
+    },
+    {
+      "time": 1798840800,
+      "kind": "entry.new",
+      "product": "POPCAT-USDC",
+      "summary": "Buy 513.33 POPCAT @ 0.03099 (TP 0.03469, SL 0.02891)",
+      "ok": true,
+      "detail": "limit order placed"
+    },
+    {
+      "time": 1798840860,
+      "kind": "stop.ratchet",
+      "product": "POPCAT-USDC",
+      "summary": "Raise POPCAT-USDC stop 0.02891 -> 0.03022 (limit 0.02991)",
+      "ok": true
+    },
+    {
+      "time": 1798841040,
+      "kind": "stop.ratchet",
+      "product": "POPCAT-USDC",
+      "summary": "Raise POPCAT-USDC stop 0.03022 -> 0.03044 (limit 0.03013)",
+      "ok": true
+    },
+    {
+      "time": 1798841100,
+      "kind": "entry.new",
+      "product": "QNT-USDC",
+      "summary": "Buy 0.131 QNT @ 121.37 (TP 129.49, SL 117.08)",
+      "ok": true,
+      "detail": "limit order placed"
+    },
+    {
+      "time": 1798841160,
+      "kind": "stop.ratchet",
+      "product": "QNT-USDC",
+      "summary": "Raise QNT-USDC stop 117.08 -> 118.14 (limit 116.95)",
+      "ok": true
+    },
+    {
+      "time": 1798841400,
+      "kind": "entry.new",
+      "product": "ENA-USDC",
+      "summary": "Buy 126.4 ENA @ 0.12572 (TP 0.13513, SL 0.12189)",
+      "ok": true,
+      "detail": "limit order placed"
+    },
+    {
+      "time": 1798841880,
+      "kind": "stop.ratchet",
+      "product": "POPCAT-USDC",
+      "summary": "Raise POPCAT-USDC stop 0.03044 -> 0.03064 (limit 0.03033)",
+      "ok": true
+    },
+    {
+      "time": 1798841880,
+      "kind": "stop.ratchet",
+      "product": "QNT-USDC",
+      "summary": "Raise QNT-USDC stop 118.14 -> 119.08 (limit 117.88)",
+      "ok": true
+    },
+    {
+      "time": 1798842060,
+      "kind": "stop.ratchet",
+      "product": "ENA-USDC",
+      "summary": "Raise ENA-USDC stop 0.12189 -> 0.12294 (limit 0.12171)",
+      "ok": true
+    },
+    {
+      "time": 1798842300,
+      "kind": "position.add",
+      "product": "POPCAT-USDC",
+      "summary": "Add 507.53 POPCAT @ 0.03141 (TP 0.03469, SL 0.03064)",
+      "ok": true,
+      "detail": "limit order placed"
+    },
+    {
+      "time": 1798842540,
+      "kind": "stop.ratchet",
+      "product": "BICO-USDC",
+      "summary": "Raise BICO-USDC stop 0.008858 -> 0.008916 (limit 0.008826)",
+      "ok": true
+    },
+    {
+      "time": 1798842900,
+      "kind": "entry.new",
+      "product": "FARTCOIN-USDC",
+      "summary": "Buy 233.26 FARTCOIN @ 0.06776 (TP 0.07434, SL 0.06453)",
+      "ok": true,
+      "detail": "limit order placed"
+    },
+    {
+      "time": 1798843200,
+      "kind": "stop.ratchet",
+      "product": "FARTCOIN-USDC",
+      "summary": "Raise FARTCOIN-USDC stop 0.06453 -> 0.06602 (limit 0.06535)",
+      "ok": true
+    },
+    {
+      "time": 1798843380,
+      "kind": "exit.toUsdc",
+      "product": "VVV-USDC",
+      "summary": "Exit VVV-USDC to USDC",
+      "ok": true
+    },
+    {
+      "time": 1798843380,
+      "kind": "exit.toUsdc",
+      "product": "HYPE-USDC",
+      "summary": "Exit HYPE-USDC to USDC",
+      "ok": true
+    },
+    {
+      "time": 1798843380,
+      "kind": "exit.toUsdc",
+      "product": "NEAR-USDC",
+      "summary": "Exit NEAR-USDC to USDC",
+      "ok": true
+    },
+    {
+      "time": 1798843380,
+      "kind": "exit.toUsdc",
+      "product": "BICO-USDC",
+      "summary": "Exit BICO-USDC to USDC",
+      "ok": true
+    },
+    {
+      "time": 1798843380,
+      "kind": "exit.toUsdc",
+      "product": "FARTCOIN-USDC",
+      "summary": "Exit FARTCOIN-USDC to USDC",
+      "ok": true
+    },
+    {
+      "time": 1798847100,
+      "kind": "entry.new",
+      "product": "VVV-USDC",
+      "summary": "Buy 0.425 VVV @ 36.5069 (TP 39.5746, SL 35.1385)",
+      "ok": true,
+      "detail": "limit order placed"
+    },
+    {
+      "time": 1798847160,
+      "kind": "stop.ratchet",
+      "product": "VVV-USDC",
+      "summary": "Raise VVV-USDC stop 35.1385 -> 35.5942 (limit 35.2382)",
+      "ok": true
+    },
+    {
+      "time": 1798847400,
+      "kind": "entry.new",
+      "product": "QNT-USDC",
+      "summary": "Buy 0.129 QNT @ 120.4 (TP 129.19, SL 115.79)",
+      "ok": true,
+      "detail": "limit order placed"
+    },
+    {
+      "time": 1798847460,
+      "kind": "stop.ratchet",
+      "product": "QNT-USDC",
+      "summary": "Raise QNT-USDC stop 115.79 -> 117.53 (limit 116.35)",
+      "ok": true
+    },
+    {
+      "time": 1798847700,
+      "kind": "entry.new",
+      "product": "POPCAT-USDC",
+      "summary": "Buy 519.05 POPCAT @ 0.02992 (TP 0.03367, SL 0.02788)",
+      "ok": true,
+      "detail": "limit order placed"
+    },
+    {
+      "time": 1798847760,
+      "kind": "stop.ratchet",
+      "product": "POPCAT-USDC",
+      "summary": "Raise POPCAT-USDC stop 0.02788 -> 0.02916 (limit 0.02886)",
+      "ok": true
+    },
+    {
+      "time": 1798847820,
+      "kind": "stop.ratchet",
+      "product": "POPCAT-USDC",
+      "summary": "Raise POPCAT-USDC stop 0.02916 -> 0.02936 (limit 0.02906)",
+      "ok": true
+    },
+    {
+      "time": 1798848000,
+      "kind": "entry.new",
+      "product": "NEAR-USDC",
+      "summary": "Buy 6.002 NEAR @ 2.5878 (TP 2.7806, SL 2.5072)",
+      "ok": true,
+      "detail": "limit order placed"
+    }
+  ]
+}

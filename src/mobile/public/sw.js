@@ -1,5 +1,5 @@
 /* Autopilot phone PWA service worker: app-shell cache + Web Push. API responses are never cached. */
-const CACHE = 'autopilot-shell-v1'
+const CACHE = 'autopilot-shell-v2'
 const SHELL = ['/', '/manifest.webmanifest', '/icon-192.png', '/icon-512.png']
 
 self.addEventListener('install', (event) => {

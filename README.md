@@ -109,11 +109,11 @@ Autopilot watches the market, turns fee-aware signals into trade proposals, and 
 
 ### Phone companion
 
-- Dedicated mobile PWA with **Overview**, **Approvals** and **Alerts**.
+- Dedicated mobile PWA with **Overview**, **Approvals**, **Alerts**, **Lessons**, **Lab** (strategy candidates) and **Chat**.
 - **Web Push** for new approvals, protective/cooldown events, bot errors and the daily goal; notifications never contain trade amounts and never execute trades themselves.
 - Live updates while open (SSE + polling fallback), offline handling, and a **two-step confirmation sheet** for approve/deny.
 - Exposed only through **Tailscale Serve** (private) or your own **HTTPS tunnel** (ngrok / Cloudflare Tunnel) when a corporate VPN conflicts. The companion server itself binds to `127.0.0.1`.
-- One-time pairing code/QR, revocable device sessions, CSRF protection and strict Host/Origin checks. The phone never receives keys, settings, chat, raw decisions or position-closing controls.
+- One-time pairing code/QR, revocable device sessions, CSRF protection and strict Host/Origin checks. The phone never receives keys, settings dumps, raw decisions or position-closing controls; learnings, strategy candidates and chat are exposed explicitly, and strategy activation stays on the desktop.
 - For a public tunnel, put **ngrok OAuth / Cloudflare Access** in front so only your identity can even load the page.
 
 ### Three modes, one workflow

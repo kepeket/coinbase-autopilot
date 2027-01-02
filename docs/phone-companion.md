@@ -1,8 +1,8 @@
 # Phone companion
 
-Autopilot can expose a focused mobile PWA for **status, approvals and alerts** while keeping the
-full trading cockpit on your Mac. Phone access is **off by default** and has to be enabled from the
-desktop **Phone** page.
+Autopilot can expose a focused mobile PWA for **status, approvals, alerts, learnings, strategy
+candidates and chat** while keeping the full trading cockpit on your Mac. Phone access is **off by
+default** and has to be enabled from the desktop **Phone** page.
 
 ## What you get
 
@@ -11,6 +11,9 @@ desktop **Phone** page.
 | **Overview** | Mode, equity, day P&L and goal progress, cooldown countdown, bot status/errors, monthly goal pace, compact positions with portfolio share and stops/TPs |
 | **Approvals** | Pending approvals with preview, classifier verdict and expiry; two-step confirm/deny; recent history |
 | **Alerts** | New approvals, approval outcomes, protective actions, cooldowns, trades, errors and daily goal reached |
+| **Lessons** | Daily learnings with search, tag filter, markdown body and evidence from the logs |
+| **Lab** | Strategy candidates with eligibility, metrics, holdout, day-by-day benchmark and code (read-only; activation stays on the desktop) |
+| **Chat** | Read the assistant conversation, send new requests and apply proposed settings patches (mode/kill switch still non-LLM-editable) |
 
 The PWA supports **Web Push** (service worker + VAPID). Notifications are generic — no trade amounts
 — and never execute trades themselves. Tapping one opens the app at the relevant tab; approving or
@@ -170,9 +173,11 @@ Notes:
 - **Push:** VAPID private key is encrypted with the macOS Keychain (`safeStorage`); subscriptions
   belong to paired devices and are deleted on revoke. Push payloads are generic; no amounts or
   account data are included.
-- **Least data:** the mobile API exposes only the slim overview, approvals, alerts and push
-  registration. No Coinbase credentials, settings, chat, raw decision log, LLM usage, cycle
-  controls, chart data or position closing.
+- **Slim surface:** the mobile API exposes the slim overview, approvals, alerts, push, learnings,
+  strategy candidates/benchmarks and chat. No Coinbase credentials, full settings dump, raw decision
+  log, LLM usage, cycle controls, chart data or position closing. Strategy activation stays on the
+  desktop; chat patches are validated/sanitized by the same `sanitizeSettingsPatch` as desktop
+  (mode and kill switch are never LLM-editable) and require an explicit Apply from a paired device.
 - **Alerts:** curated from the decision log with dedupe; enabling phone access never replays a
   backlog, and repeated identical error pushes are throttled.
 
@@ -187,6 +192,12 @@ Notes:
 | `POST` | `/api/approvals/:id/decision` | Approve / deny (CSRF required) |
 | `GET` | `/api/alerts` | Curated alerts + unread count |
 | `POST` | `/api/alerts/read` | Advance read cursor |
+| `GET` | `/api/learnings` | Daily lessons (newest first) |
+| `GET` | `/api/strategies` | Strategy registry list + active id |
+| `GET` | `/api/strategies/:id` | Strategy entry + benchmark + code |
+| `GET` | `/api/chat` | Chat messages + LLM status |
+| `POST` | `/api/chat/send` | Send a chat message (CSRF required; single-flight) |
+| `POST` | `/api/chat/apply` | Apply a proposed settings patch (CSRF required) |
 | `POST` | `/api/push/subscribe` / `unsubscribe` | Manage Web Push subscription |
 | `POST` | `/api/logout` | Unpair this phone |
 | `GET` | `/api/events` | SSE change notifications |

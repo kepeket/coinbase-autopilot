@@ -1,0 +1,77 @@
+{
+  "id": "2027-01-02T00-11-44-781Z-recommended-6e02fb188cf7",
+  "createdAt": "2027-01-02T00:11:44.781Z",
+  "label": "recommended",
+  "hash": "6e02fb188cf7",
+  "date": "2027-01-01",
+  "parentHash": "6618202a9e45",
+  "note": "recommended by daily review 2027-01-01 (3 change(s))",
+  "settings": {
+    "goalType": "pct",
+    "goalValue": 6,
+    "cycleMinutes": 5,
+    "monitorSeconds": 30,
+    "mode": "live",
+    "killSwitch": false,
+    "showMenuBarPnl": true,
+    "universe": {
+      "includeMajors": true,
+      "minVolumeUsd": 1000000,
+      "maxSpreadBps": 15,
+      "excludeStablecoins": true
+    },
+    "llm": {
+      "enabled": true,
+      "model": "opencode-go/deepseek-v4.1-flash",
+      "classifyEnabled": true
+    },
+    "policy": {
+      "matrix": {
+        "entry.new": "auto",
+        "position.add": "auto",
+        "tp.set": "auto",
+        "stop.ratchet": "auto",
+        "protect.position": "auto",
+        "exit.market": "approval",
+        "exit.toUsdc": "auto",
+        "policy.change": "approval",
+        "resume_after_breaker": "auto"
+      },
+      "caps": {
+        "maxPositions": 12,
+        "maxPositionPct": 100,
+        "dailyLossPct": 7,
+        "cooldownMinutes": 240,
+        "maxOrderUsdc": 0,
+        "autoEntryMaxUsdc": 0,
+        "minScore": 60,
+        "minRiskReward": 1.8,
+        "tpAtrMult": 2,
+        "tpTrailPct": 0.01,
+        "highVolSharePct": 0,
+        "highVolMinRR": 0.7,
+        "highVolAtrPct": 3,
+        "highVolScoreMin": 85,
+        "highVolAutoApprove": true,
+        "trailAtrMult": 2,
+        "trailMinPct": 0.025,
+        "trailMaxPct": 0.05,
+        "swingTrailMult": 1.5,
+        "swingTrailMinPct": 0.025,
+        "swingTrailMaxPct": 0.04,
+        "trailPct": 0.08,
+        "trailMinStepPct": 0.01,
+        "trailThrottleSec": 120,
+        "limitGapPct": 0.01,
+        "entryPriceMode": "nearAsk",
+        "entryOrderTtlMinutes": 5
+      },
+      "overdrive": {
+        "trailFactor": 1,
+        "sizeFactor": 0.5,
+        "floorEnabled": true,
+        "floorCushionPct": 0.0025
+      }
+    }
+  }
+}

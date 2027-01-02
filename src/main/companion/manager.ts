@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto'
 import type { CompanionAlertRow, CompanionDeviceRow, Db } from '../db'
-import type { DashboardState } from '../../shared/types'
+import type { ChatMessage, DashboardState } from '../../shared/types'
 import type {
   CompanionDeviceView,
   CompanionPairing,
@@ -24,6 +24,10 @@ export interface CompanionManagerOpts {
   db: Db
   getState: () => DashboardState
   decideApproval: (id: string, decision: 'approve' | 'deny', note?: string) => Promise<{ ok: boolean; message: string }>
+  learningsDir: string
+  strategiesDir: string
+  sendChat: (text: string) => Promise<ChatMessage>
+  applyChatPatch: (messageId: number) => boolean
   mobileDir: string
   port: number
   isDev: boolean
@@ -193,6 +197,10 @@ export class CompanionManager {
       onPushSubscribe: (deviceId, input) => this.subscribePush(deviceId, input),
       onPushUnsubscribe: (deviceId, endpoint) => this.unsubscribePush(deviceId, endpoint),
       onLogout: (deviceId) => this.removeDevice(deviceId, 'unpair'),
+      learningsDir: this.opts.learningsDir,
+      strategiesDir: this.opts.strategiesDir,
+      sendChat: this.opts.sendChat,
+      applyChatPatch: this.opts.applyChatPatch,
       allowedHostnames: () => this.allowedHostnames(),
       getPushPublicKey: () => {
         try {

@@ -3,16 +3,17 @@
 All notable changes to **Autopilot — Coinbase Trader** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses semantic versioning.
 
-## [Unreleased]
+## [0.9.27] — 2027-01-02
 
 ### Added
+- **Phone PWA: Lessons, Lab and Chat tabs** (6-tab bottom nav): daily lessons with search/tags/markdown/evidence, read-only strategy candidates with metrics/eligibility/holdout/day-by-day benchmark/code, and the assistant chat (messages, send request, apply proposed settings patch with confirmation). New authenticated companion endpoints: `GET /api/learnings`, `GET /api/strategies`, `GET /api/strategies/:id`, `GET /api/chat`, `POST /api/chat/send` (CSRF, single-flight), `POST /api/chat/apply` (CSRF). Strategy activation stays desktop-only; patches still go through the same settings sanitizer (mode/kill switch never LLM-editable). Service worker cache bumped to v2.
 - **Strategy lab harness** (`npm run replay -- strategy-lab --files a.js[,b.js...] [--no-baseline] [--days] [--out file.json]`): replay-only candidate benchmarking over the same completed days, settings history, fees, capital and holdout split as the production benchmark, sharing each day's market across candidates, without touching the production strategies registry. First lab strategy archived in `reports/strategy-lab/` (`selective-momentum-atr7.js`, 19/59 hits, +39.1% total, maxDD 15.0%) — now the active production strategy.
 - **`strategies --rebench`**: recomputes the stored built-in and candidate benchmarks with the current simulator/settings-history logic without changing `activeId`.
 
 ### Changed
 - Day-start settings for replay/benchmarks are reconstructed from production `audit_log` `settings.update` snapshots + partial patches (`src/replay/settings-history.ts`), normalized to the current schema without retroactively enabling newer features.
 - Candidate eligibility now also requires the candidate to be profitable over the benchmark window (total return > 0).
-- Bonus: `tests/strategy-lab.test.ts` covers historical settings normalization and audit-log reconstruction.
+- Phone companion docs/README updated with the new screens and API surface; `tests/strategy-lab.test.ts` and companion tests cover settings reconstruction and learnings/strategies/chat endpoints.
 
 ## [0.9.26] — 2027-01-01
 

@@ -1,5 +1,7 @@
 import type { MonthlyGoalProgress } from './goal'
-import type { ApprovalView, CooldownState, DecisionScope, GoalStatus, PositionView } from './types'
+import type { Lesson } from './learnings'
+import type { StrategyBench, StrategyEntry } from './strategies'
+import type { ApprovalView, ChatMessage, CooldownState, DecisionScope, GoalStatus, PositionView } from './types'
 
 /** Shared between Electron main (companion server + desktop UI) and the mobile PWA. */
 
@@ -188,4 +190,27 @@ export interface CompanionPushTestResult {
   ok: boolean
   sent: number
   message: string
+}
+
+export interface CompanionLearningsPayload {
+  lessons: Lesson[]
+}
+
+export interface CompanionStrategyListPayload {
+  activeId: string
+  updatedAt: string
+  entries: StrategyEntry[]
+}
+
+export interface CompanionStrategyDetailPayload {
+  activeId: string
+  entry: StrategyEntry
+  bench: StrategyBench | null
+  code: string | null
+}
+
+export interface CompanionChatPayload {
+  messages: ChatMessage[]
+  llmEnabled: boolean
+  model?: string
 }

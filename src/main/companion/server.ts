@@ -4,19 +4,25 @@ import { readFile } from 'node:fs/promises'
 import { extname, resolve, sep } from 'node:path'
 import type { AddressInfo } from 'node:net'
 import type { CompanionAlertRow, CompanionDeviceRow, Db } from '../db'
-import type { DashboardState, DecisionScope } from '../../shared/types'
+import type { ChatMessage, DashboardState, DecisionScope } from '../../shared/types'
 import { computeMonthlyProgress } from '../../shared/goal'
+import { listLearnings } from '../learnings'
+import { BUILTIN_ID, readBench, readCode, readRegistry } from '../services/strategy-store'
 import type {
   CompanionAlertSeverity,
   CompanionAlertView,
   CompanionAlertsPayload,
   CompanionApprovalDecisionResult,
   CompanionApprovalsPayload,
+  CompanionChatPayload,
   CompanionDaySummary,
+  CompanionLearningsPayload,
   CompanionOverview,
   CompanionPushSubscribeResult,
   CompanionPushSubscriptionInput,
-  CompanionSessionInfo
+  CompanionSessionInfo,
+  CompanionStrategyDetailPayload,
+  CompanionStrategyListPayload
 } from '../../shared/companion'
 
 const COOKIE_NAME = 'autopilot_sid'
@@ -63,6 +69,10 @@ export interface CompanionServerOpts {
   onPushSubscribe: (deviceId: string, input: CompanionPushSubscriptionInput) => CompanionPushSubscribeResult
   onPushUnsubscribe: (deviceId: string, endpoint: string) => void
   onLogout: (deviceId: string) => void
+  learningsDir: string
+  strategiesDir: string
+  sendChat: (text: string) => Promise<ChatMessage>
+  applyChatPatch: (messageId: number) => boolean
   allowedHostnames: () => string[]
   getPushPublicKey: () => string | undefined
   mobileDir: string
@@ -143,6 +153,7 @@ export class CompanionServer {
   private sseClients = new Set<{ res: ServerResponse; deviceId: string }>()
   private heartbeat: NodeJS.Timeout | null = null
   private lastTouch = new Map<string, number>()
+  private chatBusy = false
   private boundPort = 0
 
   constructor(private opts: CompanionServerOpts) {}
@@ -477,6 +488,77 @@ export class CompanionServer {
       return
     }
 
+    if (p === '/api/learnings') {
+      if (method !== 'GET') return this.sendError(res, 405, 'Method not allowed')
+      const list = listLearnings(this.opts.learningsDir)
+      const payload: CompanionLearningsPayload = { lessons: list.lessons }
+      this.sendJson(res, 200, payload)
+      return
+    }
+
+    if (p === '/api/strategies') {
+      if (method !== 'GET') return this.sendError(res, 405, 'Method not allowed')
+      this.sendJson(res, 200, this.buildStrategies())
+      return
+    }
+
+    const strategyMatch = /^\/api\/strategies\/([^/]+)$/.exec(p)
+    if (strategyMatch) {
+      if (method !== 'GET') return this.sendError(res, 405, 'Method not allowed')
+      let id: string
+      try {
+        id = decodeURIComponent(strategyMatch[1])
+      } catch {
+        return this.sendError(res, 400, 'Invalid strategy id')
+      }
+      const reg = readRegistry(this.opts.strategiesDir)
+      const entry = reg.entries.find((e) => e.id === id)
+      if (!entry) return this.sendError(res, 404, 'Strategy not found')
+      const payload: CompanionStrategyDetailPayload = {
+        activeId: reg.activeId || BUILTIN_ID,
+        entry,
+        bench: readBench(this.opts.strategiesDir, entry),
+        code: entry.id === BUILTIN_ID ? null : readCode(this.opts.strategiesDir, entry)
+      }
+      this.sendJson(res, 200, payload)
+      return
+    }
+
+    if (p === '/api/chat') {
+      if (method !== 'GET') return this.sendError(res, 405, 'Method not allowed')
+      this.sendJson(res, 200, this.buildChat())
+      return
+    }
+
+    if (p === '/api/chat/send') {
+      if (method !== 'POST') return this.sendError(res, 405, 'Method not allowed')
+      if (this.chatBusy) return this.sendError(res, 409, 'A chat request is already in progress')
+      const body = await this.readJson(req)
+      const text = clipText(body.text, 2000)
+      if (!text) return this.sendError(res, 400, 'Message text is required')
+      this.chatBusy = true
+      try {
+        await this.opts.sendChat(text)
+      } finally {
+        this.chatBusy = false
+      }
+      this.broadcast()
+      this.sendJson(res, 200, this.buildChat())
+      return
+    }
+
+    if (p === '/api/chat/apply') {
+      if (method !== 'POST') return this.sendError(res, 405, 'Method not allowed')
+      const body = await this.readJson(req)
+      const id = Number(body.id)
+      if (!Number.isInteger(id) || id <= 0) return this.sendError(res, 400, 'Invalid message id')
+      const ok = this.opts.applyChatPatch(id)
+      if (!ok) return this.sendError(res, 400, 'Message has no applicable proposed change')
+      this.broadcast()
+      this.sendJson(res, 200, this.buildChat())
+      return
+    }
+
     if (p === '/api/push/subscribe') {
       if (method !== 'POST') return this.sendError(res, 405, 'Method not allowed')
       const body = await this.readJson(req)
@@ -605,6 +687,25 @@ export class CompanionServer {
       pending,
       history
     }
+  }
+
+  private buildStrategies(): CompanionStrategyListPayload {
+    const reg = readRegistry(this.opts.strategiesDir)
+    return {
+      activeId: reg.activeId || BUILTIN_ID,
+      updatedAt: reg.updatedAt,
+      entries: reg.entries
+    }
+  }
+
+  private buildChat(): CompanionChatPayload {
+    const state = this.opts.getState()
+    const payload: CompanionChatPayload = {
+      messages: state.chat,
+      llmEnabled: state.settings.llm.enabled
+    }
+    if (state.settings.llm.model) payload.model = state.settings.llm.model
+    return payload
   }
 
   private buildAlerts(device: CompanionDeviceRow): CompanionAlertsPayload {
